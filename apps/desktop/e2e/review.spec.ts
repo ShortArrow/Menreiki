@@ -1795,7 +1795,9 @@ test.describe("location-unknown candidates", () => {
     page
       .locator(".finding-row")
       .filter({ has: page.locator(".finding-text", { hasText: text }) })
-      .filter({ has: page.locator(".category-tag", { hasText: category }) });
+      // The tag text is the translated label, so match the category by the
+      // `cat-<id>` class instead.
+      .filter({ has: page.locator(`.category-tag.cat-${category}`) });
 
   test("an unresolved candidate is badged with a localized hint", async () => {
     const row = rowFor(NAME, "organization");
