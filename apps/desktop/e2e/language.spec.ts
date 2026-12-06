@@ -258,7 +258,11 @@ test("a remote inference endpoint is explained in English", async () => {
   try {
     // The review screen reads the config on mount and when settings close.
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await expect(page.getByText("Local LLM (optional, app-wide)")).toBeVisible();
+    // The label also appears inside the "no model name" error on the review
+    // screen, so look for the dialog's heading.
+    await expect(
+      page.getByRole("heading", { name: "Local LLM (optional, app-wide)" }),
+    ).toBeVisible();
     await page
       .locator(".modal")
       .getByRole("button", { name: "Close", exact: true })
