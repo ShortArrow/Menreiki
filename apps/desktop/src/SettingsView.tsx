@@ -110,6 +110,8 @@ export default function SettingsView(props: {
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [modelFilter, setModelFilter] = useState("");
+  // False until the stored settings have arrived. The fields that the load
+  // fills stay disabled until then, so it cannot replace what was typed.
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -313,6 +315,7 @@ export default function SettingsView(props: {
           <select
             value={uiLanguage}
             aria-label={t("settings.language")}
+            disabled={!ready}
             onChange={(event) =>
               setUiLanguage(event.target.value as LanguagePreference)
             }
@@ -421,6 +424,7 @@ export default function SettingsView(props: {
             <input
               value={baseUrl}
               placeholder="http://localhost:11434/v1"
+              disabled={!ready}
               onChange={(event) => setBaseUrl(event.target.value)}
               onBlur={(event) => void refreshModels(event.target.value)}
             />
@@ -432,6 +436,7 @@ export default function SettingsView(props: {
                 <input
                   value={model}
                   placeholder={t("settings.modelPlaceholder")}
+                  disabled={!ready}
                   onChange={(event) => setModel(event.target.value)}
                 />
                 {model && (
