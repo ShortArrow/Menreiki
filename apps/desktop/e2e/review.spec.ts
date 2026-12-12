@@ -319,7 +319,10 @@ test("the LLM settings read as optional and stay quiet with no server", async ()
     page.getByText(/候補はありません|個のモデルを検出/),
   ).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(/モデル一覧を取得できませんでした/)).toHaveCount(0);
-  await page.getByRole("button", { name: "閉じる" }).click();
+  await page
+    .locator(".modal")
+    .getByRole("button", { name: "閉じる", exact: true })
+    .click();
   await expect(page.getByText("このプロジェクトで使う検出器")).toBeHidden();
 });
 
@@ -626,7 +629,10 @@ test("removing a detector pack asks for confirmation in the row first", async ()
   await expect(
     row.getByRole("button", { name: "削除する", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "閉じる" }).click();
+  await page
+    .locator(".modal")
+    .getByRole("button", { name: "閉じる", exact: true })
+    .click();
   await settings.click();
   await expect(row).toHaveCount(1);
   await expect(removeButton).toBeVisible();
@@ -639,7 +645,10 @@ test("removing a detector pack asks for confirmation in the row first", async ()
   expect(existsSync(packFile)).toBe(false);
 
   // Removal triggers a re-detect; wait until the app is idle again.
-  await page.getByRole("button", { name: "閉じる" }).click();
+  await page
+    .locator(".modal")
+    .getByRole("button", { name: "閉じる", exact: true })
+    .click();
   await expect(
     page.getByRole("button", { name: "検索", exact: true }),
   ).toBeEnabled({ timeout: 120_000 });
@@ -1216,7 +1225,10 @@ test("LLM and VLM detection without a model lead to the settings dialog", async 
 
     await expect(page.getByText("ローカルLLM（任意・アプリ全体）")).toBeVisible();
     await expect(page.locator(".statusbar .error")).toHaveCount(0);
-    await page.getByRole("button", { name: "閉じる" }).click();
+    await page
+      .locator(".modal")
+      .getByRole("button", { name: "閉じる", exact: true })
+      .click();
     await expect(page.getByText("ローカルLLM（任意・アプリ全体）")).toBeHidden();
   }
 });
@@ -1250,7 +1262,10 @@ test("a remote endpoint is explained in Japanese without the backend text", asyn
   // The review screen reads the config on mount and when settings close.
   await page.getByRole("button", { name: "設定", exact: true }).click();
   await expect(page.getByText("ローカルLLM（任意・アプリ全体）")).toBeVisible();
-  await page.getByRole("button", { name: "閉じる" }).click();
+  await page
+    .locator(".modal")
+    .getByRole("button", { name: "閉じる", exact: true })
+    .click();
 
   await reanalyzeButton().click();
   await reanalyzeItem("LLM検出（テキスト・実験的）").click();
@@ -1780,7 +1795,9 @@ test.describe("location-unknown candidates", () => {
     page
       .locator(".finding-row")
       .filter({ has: page.locator(".finding-text", { hasText: text }) })
-      .filter({ has: page.locator(".category-tag", { hasText: category }) });
+      // The tag text is the translated label, so match the category by the
+      // `cat-<id>` class instead.
+      .filter({ has: page.locator(`.category-tag.cat-${category}`) });
 
   test("an unresolved candidate is badged with a localized hint", async () => {
     const row = rowFor(NAME, "organization");
