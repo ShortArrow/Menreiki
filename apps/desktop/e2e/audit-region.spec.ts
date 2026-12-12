@@ -141,6 +141,9 @@ test("auditing with only an erase rectangle explains that regions are not checke
 
   const overlay = page.locator(".page-stage svg.overlay");
   await overlay.waitFor({ timeout: 60_000 });
+  // The page is taller than the window at 100%, and a drag that starts
+  // outside the window adds no rule, so bring the page's foot into view.
+  await overlay.evaluate((element) => element.scrollIntoView({ block: "end" }));
   const box = await overlay.boundingBox();
   expect(box).not.toBeNull();
   // A footer-like band well above the 4px minimum the viewer accepts.

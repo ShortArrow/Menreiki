@@ -1552,7 +1552,10 @@ test("clicking a region rect reveals its rule; deletion is undoable from the pan
   await expect(regionEntries).toHaveCount(before + 1);
   const undoBar = page.locator(".undo-bar");
   await expect(undoBar).toContainText("領域ルールを1件削除しました");
-  const undo = undoBar.getByRole("button", { name: "元に戻す" });
+  const undo = undoBar.getByRole("button", {
+    name: "元に戻す",
+    exact: true,
+  });
   await undo.click();
   await expect(undo).toHaveCount(0);
   await expect(regionEntries).toHaveCount(before + 2);
