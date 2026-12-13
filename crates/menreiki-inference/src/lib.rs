@@ -167,21 +167,18 @@ pub fn parse_models(body: &str) -> Result<Vec<String>, InferenceError> {
     Ok(ids)
 }
 
-const LOCAL_HOSTS: [&str; 4] = ["localhost", "127.0.0.1", "[::1]", "::1"];
+const LOCAL_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 
+/// Refuses a URL whose host is not this machine. The host is read with the
+/// parser the HTTP client connects by, so the two cannot disagree about
+/// which part of the URL is the host.
 fn ensure_local(url: &str) -> Result<(), InferenceError> {
-    let rest = url
-        .strip_prefix("http://")
-        .or_else(|| url.strip_prefix("https://"))
-        .ok_or_else(|| InferenceError::InvalidUrl(url.to_string()))?;
-    let host = if let Some(bracketed) = rest.strip_prefix('[') {
-        let end = bracketed
-            .find(']')
-            .ok_or_else(|| InferenceError::InvalidUrl(url.to_string()))?;
-        &rest[..end + 2]
-    } else {
-        rest.split(['/', ':']).next().unwrap_or("")
-    };
+    let invalid = || InferenceError::InvalidUrl(url.to_string());
+    let parsed = url::Url::parse(url).map_err(|_| invalid())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(invalid());
+    }
+    let host = parsed.host_str().ok_or_else(invalid)?;
     if LOCAL_HOSTS.contains(&host) {
         Ok(())
     } else {
@@ -211,6 +208,24 @@ mod tests {
             "https://example.com/v1",
             "http://192.168.1.10:11434/v1",
             "http://localhost.evil.example/v1",
+        ] {
+            assert!(
+                matches!(
+                    InferenceClient::new(url, "some-model"),
+                    Err(InferenceError::NotLocal(_))
+                ),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_local_name_in_the_userinfo_does_not_make_a_remote_host_local() {
+        for url in [
+            "http://localhost:80@example.com/v1",
+            "http://127.0.0.1:1234@example.com:11434/v1",
+            "http://localhost@example.com/v1",
+            "http://[::1]@example.com/v1",
         ] {
             assert!(
                 matches!(
