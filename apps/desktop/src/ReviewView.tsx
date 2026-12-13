@@ -520,6 +520,15 @@ function EntityMenu(props: {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement>(null);
   const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
+  /// Closes the popover after a choice and hands focus back to its toggle.
+  /// The chosen item is removed while it holds focus, and its blur never
+  /// reaches an onBlur handler around the menu, so whoever tracks focus
+  /// there would keep believing it is still inside.
+  function choose(action: () => void) {
+    anchorRef.current?.focus();
+    setOpen(false);
+    action();
+  }
   return (
     <span className="entity-menu">
       <button
@@ -537,21 +546,13 @@ function EntityMenu(props: {
         <>
           <div className="menu-backdrop" onClick={() => setOpen(false)} />
           <div className="menu entity-popover" style={menuStyle}>
-            <button
-              onClick={() => {
-                setOpen(false);
-                props.onNew();
-              }}
-            >
+            <button onClick={() => choose(props.onNew)}>
               {t("review.newEntity")}
             </button>
             {props.entities.map((entity) => (
               <button
                 key={entity.id}
-                onClick={() => {
-                  setOpen(false);
-                  props.onAssign(entity.id);
-                }}
+                onClick={() => choose(() => props.onAssign(entity.id))}
               >
                 → {entity.alias || entity.variants[0]}
               </button>
