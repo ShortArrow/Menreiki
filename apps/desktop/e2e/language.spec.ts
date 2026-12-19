@@ -221,7 +221,10 @@ test("the review screen and settings dialog render in English", async () => {
   const dialogText = await page.locator(".modal-body").innerText();
   expect(stripPicker(dialogText)).not.toMatch(JAPANESE);
 
-  await page.getByRole("button", { name: "Close" }).click();
+  await page
+    .locator(".modal")
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
 });
 
 test("an inference setup error with no model explains the fix in English", async () => {
@@ -255,8 +258,15 @@ test("a remote inference endpoint is explained in English", async () => {
   try {
     // The review screen reads the config on mount and when settings close.
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await expect(page.getByText("Local LLM (optional, app-wide)")).toBeVisible();
-    await page.getByRole("button", { name: "Close" }).click();
+    // The label also appears inside the "no model name" error on the review
+    // screen, so look for the dialog's heading.
+    await expect(
+      page.getByRole("heading", { name: "Local LLM (optional, app-wide)" }),
+    ).toBeVisible();
+    await page
+      .locator(".modal")
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
 
     // The export menu shares the `.reanalyze-menu` class, so pin the label.
     await page.getByRole("button", { name: /^Re-analyze/ }).click();

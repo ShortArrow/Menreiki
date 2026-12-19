@@ -124,7 +124,12 @@ test("a fallback OCR run is flagged in the review pane and the audit", async () 
   await expect(banner).toHaveCount(0);
 
   // Given an imported, not yet analyzed project, when the GUI analyzes it...
-  await page.getByRole("button", { name: /^解析を(実行|再開)$/ }).click();
+  // An unanalyzed project also offers the same button in the empty viewer,
+  // so pin the header one.
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: /^解析を(実行|再開)$/ })
+    .click();
   await expect(page.getByText(/検出候補（\d+種/)).toBeVisible({
     timeout: 180_000,
   });
