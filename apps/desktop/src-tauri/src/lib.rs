@@ -922,6 +922,22 @@ fn rects_overlap(a: &menreiki_core::Rect, b: &menreiki_core::Rect) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
+/// The source image of a 0-based page, decoded.
+fn load_page_image(project_dir: &Path, page: u16) -> Result<image::DynamicImage, String> {
+    let png = std::fs::read(menreiki_project::page_image_path(project_dir, page))
+        .map_err(|error| error.to_string())?;
+    image::load_from_memory(&png).map_err(|error| error.to_string())
+}
+
+/// `image` encoded as PNG bytes.
+fn encode_png(image: &image::DynamicImage) -> Result<Vec<u8>, String> {
+    let mut buffer = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut buffer), image::ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(buffer)
+}
+
 /// Re-runs OCR on just the boxed page region (padded and upscaled), which
 /// reads far more accurately than fishing words out of the whole-page result:
 /// the engine sees only the target text, and small glyphs gain resolution.
@@ -935,9 +951,7 @@ async fn read_region(
     tauri::async_runtime::spawn_blocking(move || {
         use menreiki_ocr::OcrEngine;
 
-        let png = std::fs::read(menreiki_project::page_image_path(Path::new(&project), page))
-            .map_err(|error| error.to_string())?;
-        let image = image::load_from_memory(&png).map_err(|error| error.to_string())?;
+        let image = load_page_image(Path::new(&project), page)?;
         let (iw, ih) = (image.width() as f32, image.height() as f32);
         // Pad a few pixels so glyph edges at the box border survive.
         let pad = 4.0;
@@ -957,9 +971,7 @@ async fn read_region(
         } else {
             crop
         };
-        let mut buffer = Vec::new();
-        crop.write_to(&mut std::io::Cursor::new(&mut buffer), image::ImageFormat::Png)
-            .map_err(|error| error.to_string())?;
+        let buffer = encode_png(&crop)?;
 
         let (engine, _) = ocr_engine(&ocr_language)?;
         let recognized = engine.recognize(&buffer).map_err(|error| error.to_string())?;
@@ -1030,9 +1042,7 @@ async fn vlm_in_region(
             &config.inference.model,
         )
         .map_err(|error| error.to_string())?;
-        let png = std::fs::read(menreiki_project::page_image_path(Path::new(&project), page))
-            .map_err(|error| error.to_string())?;
-        let image = image::load_from_memory(&png).map_err(|error| error.to_string())?;
+        let image = load_page_image(Path::new(&project), page)?;
         let (iw, ih) = (image.width(), image.height());
         let x = rect.x.max(0.0) as u32;
         let y = rect.y.max(0.0) as u32;
@@ -1045,12 +1055,7 @@ async fn vlm_in_region(
             (rect.width.max(1.0) as u32).min(iw - x),
             (rect.height.max(1.0) as u32).min(ih - y),
         );
-        let mut buffer = Vec::new();
-        crop.write_to(
-            &mut std::io::Cursor::new(&mut buffer),
-            image::ImageFormat::Png,
-        )
-        .map_err(|error| error.to_string())?;
+        let buffer = encode_png(&crop)?;
         Ok(
             menreiki_inference::detect_candidates_in_image(&client, &buffer)
                 .map_err(|error| error.to_string())?
