@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::layout::{LEGACY_MANIFEST_FILE_NAME, MANIFEST_FILE_NAME};
 
+/// Schema version written into newly created manifests; loading does not check it.
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// A text that should never become a finding in this project — the escape
@@ -24,6 +25,7 @@ pub enum IgnoreEntry {
 }
 
 impl IgnoreEntry {
+    /// The ignored text, in either form.
     pub fn text(&self) -> &str {
         match self {
             IgnoreEntry::Text(text) | IgnoreEntry::Scoped { text, .. } => text,
@@ -86,15 +88,18 @@ impl ProjectManifest {
         }
     }
 
+    /// Identity of the document this project was imported from.
     pub fn source(&self) -> &SourceDocument {
         &self.source
     }
 
+    /// Project-scoped settings; defaults when the manifest has none.
     pub fn settings(&self) -> &ProjectSettings {
         &self.settings
     }
 }
 
+/// Why the project manifest could not be read or parsed.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
     #[error("project manifest could not be read: {0}")]
@@ -103,6 +108,7 @@ pub enum LoadError {
     Parse(#[from] serde_json::Error),
 }
 
+/// Why project settings could not be saved: the manifest failed to load or to be written.
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
     #[error(transparent)]

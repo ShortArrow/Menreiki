@@ -1,11 +1,15 @@
 /// A rendered page: PNG-encoded pixels plus their dimensions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageImage {
+    /// Image width in pixels.
     pub width: u32,
+    /// Image height in pixels.
     pub height: u32,
+    /// PNG-encoded image bytes.
     pub png: Vec<u8>,
 }
 
+/// Why a document could not be opened or one of its pages rendered.
 #[derive(Debug, thiserror::Error)]
 pub enum RasterError {
     #[error("document could not be opened: {0}")]

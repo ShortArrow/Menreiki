@@ -13,8 +13,10 @@ use menreiki_detect::detect_page;
 use menreiki_lang_ja::literal_rule;
 use serde::Deserialize;
 
+/// A parsed policy document.
 #[derive(Debug, Deserialize)]
 pub struct Policy {
+    /// Rules, expanded in this order; [`plan_page_edits`] then drops edits mostly covered by a larger one.
     pub rules: Vec<Rule>,
 }
 
@@ -33,11 +35,15 @@ impl Policy {
     }
 }
 
+/// One policy rule: what to match and what to do to every match.
 #[derive(Debug, Deserialize)]
 pub struct Rule {
+    /// Optional label for the rule; not used when planning edits.
     #[serde(default)]
     pub name: Option<String>,
+    /// What the rule applies to.
     pub r#match: Match,
+    /// Transformation applied to each match.
     pub action: Action,
 }
 
@@ -45,10 +51,14 @@ pub struct Rule {
 /// a finding category, a verbatim text, and/or a fixed page region.
 #[derive(Debug, Default, Deserialize)]
 pub struct Match {
+    /// Matches every finding of this category.
     #[serde(default)]
     pub category: Option<String>,
+    /// Matches this text in the row-merged OCR, and findings whose text equals it ignoring whitespace
+    /// (except findings that cover about the whole page).
     #[serde(default)]
     pub text: Option<String>,
+    /// Fixed region in page-image pixels, applied on `pages` (every page when absent).
     #[serde(default)]
     pub region: Option<Rect>,
     /// Pages a `region` applies to: `all` or a list of 1-based page numbers.
@@ -56,6 +66,7 @@ pub struct Match {
     pub pages: Option<PageScope>,
 }
 
+/// Pages a region rule applies to: a list of 1-based page numbers, or the keyword `all`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum PageScope {
@@ -63,6 +74,7 @@ pub enum PageScope {
     Keyword(String),
 }
 
+/// What a rule does to its matches; `Keep` produces no edit.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Action {
@@ -76,6 +88,7 @@ pub enum Action {
     },
 }
 
+/// Why a policy could not be read or parsed.
 #[derive(Debug, thiserror::Error)]
 pub enum PolicyError {
     #[error("policy file could not be read: {0}")]
@@ -84,15 +97,18 @@ pub enum PolicyError {
     Parse(#[from] serde_yaml::Error),
 }
 
+/// Reads and parses the YAML policy at `path`; errors if the file cannot be read or is invalid.
 pub fn load_policy(path: &Path) -> Result<Policy, PolicyError> {
     let text = std::fs::read_to_string(path).map_err(PolicyError::Read)?;
     parse_policy(&text)
 }
 
+/// Parses a policy from YAML text; errors with `PolicyError::Parse` if it is invalid.
 pub fn parse_policy(yaml: &str) -> Result<Policy, PolicyError> {
     Ok(serde_yaml::from_str(yaml)?)
 }
 
+/// Why [`plan_page_edits`] could not expand a policy.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanError {
     #[error("unknown page scope keyword: {0} (expected \"all\" or a page list)")]

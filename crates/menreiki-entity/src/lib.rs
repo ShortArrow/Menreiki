@@ -3,8 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
+/// One logical subject and the spellings that all map to a single alias.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entity {
+    /// Identifier of the entity, e.g. "organization-001".
     pub id: String,
     /// Information category, e.g. "organization", "person".
     pub category: String,

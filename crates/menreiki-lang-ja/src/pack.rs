@@ -8,15 +8,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::{literal_rule, RegexRule};
 
+/// A detector pack as declared in its JSON file (camelCase keys).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectorPack {
     /// Unique slug: lowercase letters, digits, hyphens.
     pub name: String,
+    /// Human-readable name; must not be blank.
     pub display_name: String,
+    /// Pack version string; must not be blank.
     pub version: String,
+    /// Who publishes the pack; empty when omitted.
     #[serde(default)]
     pub publisher: String,
+    /// Free-text description; empty when omitted.
     #[serde(default)]
     pub description: String,
     /// Regex rules; every pattern must compile or the pack is rejected.
@@ -32,22 +37,30 @@ pub struct DetectorPack {
     pub signature: Option<String>,
 }
 
+/// A regex rule declared by a pack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PackRule {
+    /// Category reported for matches; must not be blank.
     pub category: String,
+    /// Regex pattern; must compile.
     pub pattern: String,
+    /// Free-text note; not used for detection.
     #[serde(default)]
     pub note: String,
 }
 
+/// A literal word declared by a pack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PackWord {
+    /// Category reported for matches; must not be blank.
     pub category: String,
+    /// Word to match; must not be blank.
     pub text: String,
 }
 
+/// Why [`parse_pack`] rejected a pack.
 #[derive(Debug, thiserror::Error)]
 pub enum PackError {
     #[error("pack is not valid JSON: {0}")]

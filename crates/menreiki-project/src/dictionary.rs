@@ -12,7 +12,9 @@ use crate::layout::{dictionary_path, RULES_DIR};
 /// products) become automatically detectable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DictionaryEntry {
+    /// Category reported when the term is found.
     pub category: String,
+    /// The term to flag.
     pub text: String,
 }
 

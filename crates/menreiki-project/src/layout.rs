@@ -1,16 +1,28 @@
 use std::path::{Path, PathBuf};
 
+/// File name of the project manifest in the project root.
 pub const MANIFEST_FILE_NAME: &str = "project.mnrk";
+/// Manifest file name used by older builds; still accepted when reading.
 pub const LEGACY_MANIFEST_FILE_NAME: &str = "project.json";
+/// Project subdirectory for the imported source document.
 pub const SOURCE_DIR: &str = "source";
+/// Project subdirectory for rasterized source page images.
 pub const PAGES_DIR: &str = "pages";
+/// Project subdirectory for per-page OCR results.
 pub const OCR_DIR: &str = "ocr";
+/// Project subdirectory for per-page findings.
 pub const FINDINGS_DIR: &str = "findings";
+/// Project subdirectory for the edit plan and review decisions.
 pub const DECISIONS_DIR: &str = "decisions";
+/// Project subdirectory for transformed page images.
 pub const RENDERS_DIR: &str = "renders";
+/// Project subdirectory for the sanitized outputs (PDF, Markdown and page images).
 pub const OUTPUT_DIR: &str = "output";
+/// Project subdirectory for the audit report.
 pub const AUDIT_DIR: &str = "audit";
+/// Project subdirectory for the user dictionary.
 pub const RULES_DIR: &str = "rules";
+/// Project subdirectory for the entity register.
 pub const ENTITIES_DIR: &str = "entities";
 
 /// Accepts what the user opened — the project directory itself, or the

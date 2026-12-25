@@ -18,6 +18,7 @@ pub use assist::{
     suggest_replacements, CandidateDetector, ImageCandidateDetector, LlmCandidate,
 };
 
+/// Why an inference client could not be built or a request did not yield an answer.
 #[derive(Debug, thiserror::Error)]
 pub enum InferenceError {
     #[error("inference endpoint must be on this machine (localhost / 127.0.0.1 / ::1): {0}")]
@@ -32,6 +33,7 @@ pub enum InferenceError {
     Response(String),
 }
 
+/// Chat-completion client bound to one local endpoint and model name.
 pub struct InferenceClient {
     base_url: String,
     model: String,

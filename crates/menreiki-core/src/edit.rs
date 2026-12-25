@@ -5,7 +5,9 @@ use crate::geometry::Rect;
 /// One planned change to a page image.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PageEdit {
+    /// Region to change, in page-image pixels.
     pub rect: Rect,
+    /// What to do to the region.
     pub style: EditStyle,
 }
 

@@ -3,9 +3,13 @@ use serde::{Deserialize, Serialize};
 /// Axis-aligned rectangle in page-image pixel coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
+    /// Left edge, in pixels.
     pub x: f32,
+    /// Top edge, in pixels.
     pub y: f32,
+    /// Extent rightward from `x`, in pixels.
     pub width: f32,
+    /// Extent downward from `y`, in pixels.
     pub height: f32,
 }
 
