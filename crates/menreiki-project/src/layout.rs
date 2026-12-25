@@ -26,7 +26,8 @@ pub fn resolve_project_dir(path: &Path) -> PathBuf {
     }
 }
 
-/// Location of the rendered image for a 0-based page index: `pages/page-001.png`.
+/// Location of the rasterized source image for a 0-based page index:
+/// `pages/page-001.png`.
 pub fn page_image_path(project_dir: &Path, page_index: u16) -> PathBuf {
     project_dir
         .join(PAGES_DIR)

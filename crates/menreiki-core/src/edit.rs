@@ -13,7 +13,7 @@ pub struct PageEdit {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum EditStyle {
-    /// Paint the region in the page background color, leaving no visible trace.
+    /// Paint the region white, the colour of blank paper.
     Erase,
     /// Cover the region with a solid box that shows something was removed.
     Mask,

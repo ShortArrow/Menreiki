@@ -1,6 +1,6 @@
 //! Menreiki desktop backend: Tauri commands wrapping the workflow crates.
 //!
-//! Every command works on a project directory created by `import`. Long
+//! Project commands work on a project directory created by `import`. Long
 //! operations run on a blocking thread and report progress through the
 //! `analyze-progress` event.
 

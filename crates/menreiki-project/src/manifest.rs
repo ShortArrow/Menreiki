@@ -8,9 +8,6 @@ use crate::layout::{LEGACY_MANIFEST_FILE_NAME, MANIFEST_FILE_NAME};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Project-scoped settings, persisted inside `project.mnrk`. These describe
-/// one document and travel with it — as opposed to app-level preferences
-/// (config.toml) and transient UI state (session.json).
 /// A text that should never become a finding in this project — the escape
 /// hatch for heuristic false positives. Two forms:
 /// - a bare string ignores that text under every category;
@@ -53,6 +50,9 @@ fn strip_ws(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
+/// Project-scoped settings, persisted inside `project.mnrk`. These describe
+/// one document and travel with it — as opposed to app-level preferences
+/// (config.toml) and transient UI state (session.json).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSettings {
     /// Detector group ids this project uses. `None` means all default

@@ -42,7 +42,7 @@ pub fn normalize_name(text: &str) -> String {
 
 /// Spellings from `candidates` that plausibly belong to `entity` and are
 /// not registered yet — same normalized form, containment, or a shared
-/// stem of at least three characters. Deliberately generous: suggestions
+/// prefix of at least three characters. Deliberately generous: suggestions
 /// are confirmed by a human before they join the entity.
 pub fn suggest_variants<'a>(
     entity: &Entity,
