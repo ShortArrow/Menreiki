@@ -31,14 +31,7 @@ pub fn export_pdf(
     dpi: u32,
     pages: Option<&[u16]>,
 ) -> Result<PathBuf, ExportError> {
-    let use_renders = page_render_path(project_dir, 0).exists();
-    let page_path = |index: u16| {
-        if use_renders {
-            page_render_path(project_dir, index)
-        } else {
-            page_image_path(project_dir, index)
-        }
-    };
+    let page_path = export_source(project_dir);
 
     let mut pngs = Vec::new();
     let mut page_index: u16 = 0;
@@ -68,14 +61,7 @@ pub fn export_images(
     project_dir: &Path,
     pages: Option<&[u16]>,
 ) -> Result<PathBuf, ExportError> {
-    let use_renders = page_render_path(project_dir, 0).exists();
-    let page_path = |index: u16| {
-        if use_renders {
-            page_render_path(project_dir, index)
-        } else {
-            page_image_path(project_dir, index)
-        }
-    };
+    let page_path = export_source(project_dir);
 
     let out_dir = project_dir.join(OUTPUT_DIR).join("images");
     if out_dir.exists() {
@@ -100,4 +86,17 @@ pub fn export_images(
         return Err(ExportError::NoPages);
     }
     Ok(out_dir)
+}
+
+/// Where page `index` is exported from: the transformed render when the
+/// project has renders, the original page image otherwise.
+fn export_source(project_dir: &Path) -> impl Fn(u16) -> PathBuf + '_ {
+    let use_renders = page_render_path(project_dir, 0).exists();
+    move |index: u16| {
+        if use_renders {
+            page_render_path(project_dir, index)
+        } else {
+            page_image_path(project_dir, index)
+        }
+    }
 }

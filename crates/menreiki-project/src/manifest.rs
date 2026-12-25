@@ -46,7 +46,9 @@ impl From<&str> for IgnoreEntry {
     }
 }
 
-fn strip_ws(text: &str) -> String {
+/// `text` with every whitespace character removed, so OCR spacing does not
+/// change what counts as the same text.
+pub(crate) fn strip_ws(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
