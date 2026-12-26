@@ -20,7 +20,7 @@ pub const RENDERS_DIR: &str = "renders";
 pub const OUTPUT_DIR: &str = "output";
 /// Project subdirectory for the audit report.
 pub const AUDIT_DIR: &str = "audit";
-/// Project subdirectory for the user dictionary.
+/// Project subdirectory for the project dictionary.
 pub const RULES_DIR: &str = "rules";
 /// Project subdirectory for the entity register.
 pub const ENTITIES_DIR: &str = "entities";
@@ -93,7 +93,7 @@ pub fn audit_report_path(project_dir: &Path) -> PathBuf {
     project_dir.join(AUDIT_DIR).join("report.json")
 }
 
-/// Location of the user dictionary: `rules/dictionary.json`.
+/// Location of the project dictionary: `rules/dictionary.json`.
 pub fn dictionary_path(project_dir: &Path) -> PathBuf {
     project_dir.join(RULES_DIR).join("dictionary.json")
 }
