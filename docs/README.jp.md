@@ -54,7 +54,7 @@ cd ..\..
 
 ```text
 menreiki import  confidential.pdf                  # プロジェクト作成
-menreiki analyze <project> [--resume] [--only render|ocr|detect]
+menreiki analyze <project> [--resume] [--only render|ocr|detect|llm|vlm]
 menreiki search  <project> "株式会社アルファ技研"   # 文字列の出現を列挙
 menreiki findings <project>                        # 検出候補の一覧
 menreiki apply   <project> --policy policy.yaml    # 変換の適用
