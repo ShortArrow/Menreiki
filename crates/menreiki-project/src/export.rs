@@ -15,12 +15,43 @@ pub enum ExportError {
     Build(#[from] PdfBuildError),
     #[error("output could not be written: {0}")]
     Write(std::io::Error),
+    #[error("only {rendered} of {pages} pages were transformed; run analyze and apply again")]
+    IncompleteRenders { rendered: u16, pages: u16 },
+}
+
+/// The path of each page to export: transformed renders when any exist,
+/// originals otherwise. A render set that stops short of the page set (an
+/// interrupted apply) is [`ExportError::IncompleteRenders`].
+fn page_source(project_dir: &Path) -> Result<impl Fn(u16) -> PathBuf + '_, ExportError> {
+    let count = |path: &dyn Fn(u16) -> PathBuf| {
+        let mut n: u16 = 0;
+        while path(n).exists() {
+            n += 1;
+        }
+        n
+    };
+    let use_renders = page_render_path(project_dir, 0).exists();
+    if use_renders {
+        let rendered = count(&|i| page_render_path(project_dir, i));
+        let pages = count(&|i| page_image_path(project_dir, i));
+        if rendered < pages {
+            return Err(ExportError::IncompleteRenders { rendered, pages });
+        }
+    }
+    Ok(move |index: u16| {
+        if use_renders {
+            page_render_path(project_dir, index)
+        } else {
+            page_image_path(project_dir, index)
+        }
+    })
 }
 
 /// Rebuilds a PDF from the project's page images and returns its path.
 ///
 /// Transformed pages under `renders/` are used when present; otherwise the
-/// untransformed `pages/` are exported. The PDF is built from pixels alone,
+/// untransformed `pages/` are exported; renders that cover fewer pages than
+/// `pages/` are [`ExportError::IncompleteRenders`]. The PDF is built from pixels alone,
 /// so nothing from the source document carries over.
 ///
 /// `pages` selects which 0-based pages to include (in document order);
@@ -31,14 +62,7 @@ pub fn export_pdf(
     dpi: u32,
     pages: Option<&[u16]>,
 ) -> Result<PathBuf, ExportError> {
-    let use_renders = page_render_path(project_dir, 0).exists();
-    let page_path = |index: u16| {
-        if use_renders {
-            page_render_path(project_dir, index)
-        } else {
-            page_image_path(project_dir, index)
-        }
-    };
+    let page_path = page_source(project_dir)?;
 
     let mut pngs = Vec::new();
     let mut page_index: u16 = 0;
@@ -68,14 +92,7 @@ pub fn export_images(
     project_dir: &Path,
     pages: Option<&[u16]>,
 ) -> Result<PathBuf, ExportError> {
-    let use_renders = page_render_path(project_dir, 0).exists();
-    let page_path = |index: u16| {
-        if use_renders {
-            page_render_path(project_dir, index)
-        } else {
-            page_image_path(project_dir, index)
-        }
-    };
+    let page_path = page_source(project_dir)?;
 
     let out_dir = project_dir.join(OUTPUT_DIR).join("images");
     if out_dir.exists() {
