@@ -59,3 +59,39 @@ fn given_an_apply_stopped_before_its_first_page_when_exporting_then_it_refuses()
         "untransformed pages must not leave once apply has started"
     );
 }
+
+#[test]
+fn given_a_second_apply_that_stopped_part_way_when_exporting_then_it_refuses() {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("spec.pdf");
+    fs::write(&input, b"%PDF-1.7 fake body").unwrap();
+    let project_dir = tmp.path().join("spec.menreiki");
+    import(&input, &project_dir).unwrap();
+    let empty_page = menreiki_core::PageOcr {
+        width: 10,
+        height: 10,
+        lines: vec![],
+    };
+    for index in 0..3 {
+        let page = page_image_path(&project_dir, index);
+        fs::create_dir_all(page.parent().unwrap()).unwrap();
+        fs::write(page, png()).unwrap();
+        let ocr = menreiki_project::page_ocr_path(&project_dir, index);
+        fs::create_dir_all(ocr.parent().unwrap()).unwrap();
+        fs::write(ocr, serde_json::to_string(&empty_page).unwrap()).unwrap();
+    }
+    let policy = menreiki_policy::parse_policy("rules: []").unwrap();
+    let font = std::path::Path::new("unused-font");
+    menreiki_project::apply(&project_dir, &policy, font).unwrap();
+
+    let page_one = page_image_path(&project_dir, 1);
+    let saved = fs::read(&page_one).unwrap();
+    fs::remove_file(&page_one).unwrap();
+    assert!(menreiki_project::apply(&project_dir, &policy, font).is_err());
+    fs::write(page_one, saved).unwrap();
+
+    assert!(
+        export_pdf(&project_dir, 300, None).is_err(),
+        "pages from two applies must not leave as one document"
+    );
+}
