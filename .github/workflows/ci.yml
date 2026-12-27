@@ -62,3 +62,36 @@ jobs:
       - name: Check
         shell: pwsh
         run: cargo check --workspace --all-targets --locked
+
+  test:
+    # The same suite the release gates on, so a pull request that breaks a
+    # test fails here instead of at the tag. The integration tests use real
+    # Windows OCR, so the Japanese OCR capability is installed first.
+    name: cargo test (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Japanese OCR language capability
+        shell: pwsh
+        run: |
+          $cap = Get-WindowsCapability -Online -Name "Language.OCR~~~ja-JP*" |
+            Select-Object -First 1
+          if ($cap.State -ne "Installed") {
+            Add-WindowsCapability -Online -Name $cap.Name | Out-Null
+          }
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable pinned 2026-04
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Fetch pdfium
+        shell: pwsh
+        run: .\scripts\fetch-pdfium.ps1
+
+      - name: Test
+        shell: pwsh
+        env:
+          MENREIKI_PDFIUM_PATH: ${{ github.workspace }}\vendor\pdfium
+        run: cargo test --workspace --locked
