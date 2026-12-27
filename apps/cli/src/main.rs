@@ -149,17 +149,7 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<(), String> {
     match cli.command {
-        Command::Import { input, project } => {
-            let project_dir = project.unwrap_or_else(|| default_project_dir(&input));
-            let manifest = menreiki_project::import(&input, &project_dir)
-                .map_err(|error| error.to_string())?;
-            println!(
-                "imported {} into {}",
-                manifest.source().file_name(),
-                project_dir.display()
-            );
-            Ok(())
-        }
+        Command::Import { input, project } => import(input, project),
         Command::Analyze {
             project,
             dpi,
@@ -168,305 +158,358 @@ fn run(cli: Cli) -> Result<(), String> {
             only,
             llm_url,
             llm_model,
-        } => {
-            let project = menreiki_project::resolve_project_dir(&project);
-            let stage = |name: &str| {
-                only.as_deref()
-                    .map_or(name != "llm" && name != "vlm", |chosen| chosen == name)
-            };
-            if !resume && only.is_none() {
-                menreiki_project::clear_analysis(&project).map_err(|error| error.to_string())?;
-            }
-
-            if stage("render") {
-                let rasterizer = rasterizer_for(&project)?;
-                let page_count = menreiki_project::analyze(
-                    &project,
-                    rasterizer.as_ref(),
-                    dpi,
-                    resume,
-                    None,
-                    &mut |page_index, total| {
-                        eprint!("\rrendering page {} / {total}...", page_index + 1);
-                        true
-                    },
-                )
-                .map_err(|error| error.to_string())?;
-                eprintln!();
-                println!(
-                    "rendered {page_count} pages into {}",
-                    project.join(menreiki_project::PAGES_DIR).display()
-                );
-            }
-
-            if stage("ocr") {
-                let ocr_engine = ocr_engine(&ocr_language)?;
-                let ocr_count = menreiki_project::ocr_pages(
-                    &project,
-                    &ocr_engine,
-                    resume,
-                    None,
-                    &mut |page_index, total| {
-                        eprint!("\rrecognizing page {} / {total}...", page_index + 1);
-                        true
-                    },
-                )
-                .map_err(|error| error.to_string())?;
-                eprintln!();
-                println!(
-                    "recognized text on {ocr_count} pages into {}",
-                    project.join(menreiki_project::OCR_DIR).display()
-                );
-            }
-
-            if stage("ocr") || stage("detect") {
-                let settings = menreiki_project::load_project_settings(&project)
-                    .map_err(|error| error.to_string())?;
-                let set = menreiki_lang_ja::preset();
-                let set = match &settings.detectors {
-                    Some(ids) => set.only(ids),
-                    None => set,
-                };
-                let mut rules = set.into_rules();
-                let dictionary = menreiki_project::load_dictionary(&project)
-                    .map_err(|error| error.to_string())?;
-                rules.extend(menreiki_project::dictionary_rules(&dictionary));
-                menreiki_project::detect_pages(&project, &rules)
-                    .map_err(|error| error.to_string())?;
-                let total_findings: usize = menreiki_project::load_findings(&project)
-                    .map_err(|error| error.to_string())?
-                    .iter()
-                    .map(|page| page.findings.len())
-                    .sum();
-                println!(
-                    "detected {total_findings} findings into {}",
-                    project.join(menreiki_project::FINDINGS_DIR).display()
-                );
-            }
-
-            if stage("llm") || stage("vlm") {
-                let client = menreiki_inference::InferenceClient::new(&llm_url, &llm_model)
-                    .map_err(|error| error.to_string())?;
-                let mut progress = |page_index: u16, total: u16| {
-                    eprint!("\rquerying model for page {} / {total}...", page_index + 1);
-                    true
-                };
-                let pages = if stage("vlm") {
-                    menreiki_project::vlm_detect_pages(&project, &client, &mut progress)
-                } else {
-                    menreiki_project::llm_detect_pages(&project, &client, &mut progress)
-                }
-                .map_err(|error| error.to_string())?;
-                eprintln!();
-                println!("model-assisted detection updated findings on {pages} pages");
-            }
-            Ok(())
-        }
-        Command::ListDetectors => {
-            for id in menreiki_lang_ja::preset().ids() {
-                println!("{id}");
-            }
-            Ok(())
-        }
-        Command::Detectors { project, set, all } => {
-            let project = menreiki_project::resolve_project_dir(&project);
-            if all || !set.is_empty() {
-                let mut settings = menreiki_project::load_project_settings(&project)
-                    .map_err(|error| error.to_string())?;
-                settings.detectors = if all { None } else { Some(set) };
-                menreiki_project::save_project_settings(&project, &settings)
-                    .map_err(|error| error.to_string())?;
-            }
-            let settings = menreiki_project::load_project_settings(&project)
-                .map_err(|error| error.to_string())?;
-            match settings.detectors {
-                Some(ids) => println!("selected: {}", ids.join(", ")),
-                None => println!("all default detectors"),
-            }
-            Ok(())
-        }
+        } => analyze(project, dpi, ocr_language, resume, only, llm_url, llm_model),
+        Command::ListDetectors => list_detectors(),
+        Command::Detectors { project, set, all } => detectors(project, set, all),
         Command::Ignore {
             project,
             add,
             add_category,
             add_text,
             remove,
-        } => {
-            use menreiki_project::IgnoreEntry;
-            let project = menreiki_project::resolve_project_dir(&project);
-            let changed = !add.is_empty() || !remove.is_empty() || add_text.is_some();
-            if changed {
-                let mut settings = menreiki_project::load_project_settings(&project)
-                    .map_err(|error| error.to_string())?;
-                settings
-                    .ignored
-                    .retain(|entry| !remove.iter().any(|text| entry.text() == text));
-                let mut new_entries: Vec<IgnoreEntry> =
-                    add.into_iter().map(IgnoreEntry::Text).collect();
-                if let (Some(category), Some(text)) = (add_category, add_text) {
-                    new_entries.push(IgnoreEntry::Scoped { text, category });
-                }
-                for entry in new_entries {
-                    if !settings.ignored.contains(&entry) {
-                        settings.ignored.push(entry);
-                    }
-                }
-                menreiki_project::save_project_settings(&project, &settings)
-                    .map_err(|error| error.to_string())?;
-            }
-            let settings = menreiki_project::load_project_settings(&project)
-                .map_err(|error| error.to_string())?;
-            for entry in &settings.ignored {
-                match entry {
-                    IgnoreEntry::Text(text) => println!("{text}"),
-                    IgnoreEntry::Scoped { text, category } => println!("{text}  [{category}]"),
-                }
-            }
-            Ok(())
-        }
-        Command::Findings { project } => {
-            let project = menreiki_project::resolve_project_dir(&project);
-            let pages = menreiki_project::load_findings(&project)
-                .map_err(|error| error.to_string())?;
-            let mut total = 0;
-            for page in &pages {
-                for finding in &page.findings {
-                    total += 1;
-                    println!(
-                        "page {:>3}  [{}]  {}",
-                        page.page_index + 1,
-                        finding.category,
-                        finding.text
-                    );
-                }
-            }
-            println!("{total} findings");
-            Ok(())
-        }
-        Command::Search { project, text } => {
-            let project = menreiki_project::resolve_project_dir(&project);
-            let pages = menreiki_project::search_text(&project, &text)
-                .map_err(|error| error.to_string())?;
-            let mut total = 0;
-            for page in &pages {
-                for finding in &page.findings {
-                    total += 1;
-                    println!(
-                        "page {:>3}  at ({:.0}, {:.0})  {}",
-                        page.page_index + 1,
-                        finding.rect.x,
-                        finding.rect.y,
-                        finding.text
-                    );
-                }
-            }
-            println!("{total} matches");
-            Ok(())
-        }
+        } => ignore(project, add, add_category, add_text, remove),
+        Command::Findings { project } => findings(project),
+        Command::Search { project, text } => search(project, text),
         Command::Apply {
             project,
             policy,
             font,
-        } => {
-            let project = menreiki_project::resolve_project_dir(&project);
-            let policy = menreiki_policy::load_policy(&policy).map_err(|error| error.to_string())?;
-            let summary = menreiki_project::apply(&project, &policy, &font)
-                .map_err(|error| error.to_string())?;
-            println!(
-                "applied {} edits across {} pages into {}",
-                summary.edit_count,
-                summary.page_count,
-                project.join(menreiki_project::RENDERS_DIR).display()
-            );
-            Ok(())
-        }
+        } => apply(project, policy, font),
         Command::Export {
             project,
             dpi,
             format,
             ocr_language,
-        } => {
-            let project = menreiki_project::resolve_project_dir(&project);
-            let wants = |kind: &str| format == kind || format == "all";
-            if wants("pdf") {
-                let output = menreiki_project::export_pdf(&project, dpi, None)
-                    .map_err(|error| error.to_string())?;
-                println!("exported {}", output.display());
-            }
-            if wants("markdown") {
-                let engine = ocr_engine(&ocr_language)?;
-                let output = menreiki_project::export_markdown(
-                    &project,
-                    &engine,
-                    &mut |page_index, total| {
-                        eprint!("\rrecognizing page {} / {total}...", page_index + 1);
-                    },
-                )
-                .map_err(|error| error.to_string())?;
-                eprintln!();
-                println!("exported {}", output.display());
-            }
-            Ok(())
-        }
+        } => export(project, dpi, format, ocr_language),
         Command::Audit {
             project,
             policy,
             deny_wordlist,
             ocr_language,
-        } => {
-            let project = menreiki_project::resolve_project_dir(&project);
-            let policy = policy
-                .map(|path| menreiki_policy::load_policy(&path))
-                .transpose()
-                .map_err(|error| error.to_string())?;
-            let extra_terms = deny_wordlist
-                .map(|path| {
-                    std::fs::read_to_string(&path)
-                        .map(|text| text.lines().map(str::to_string).collect::<Vec<_>>())
-                })
-                .transpose()
-                .map_err(|error| error.to_string())?
-                .unwrap_or_default();
-            let engine = ocr_engine(&ocr_language)?;
+        } => audit(project, policy, deny_wordlist, ocr_language),
+    }
+}
 
-            let report = menreiki_project::audit_output(
-                &project,
-                policy.as_ref(),
-                &extra_terms,
-                &engine,
-                &mut |_, _| true,
-            )
+/// Imports a document into a new project directory and prints where it went.
+fn import(input: PathBuf, project: Option<PathBuf>) -> Result<(), String> {
+    let project_dir = project.unwrap_or_else(|| default_project_dir(&input));
+    let manifest =
+        menreiki_project::import(&input, &project_dir).map_err(|error| error.to_string())?;
+    println!(
+        "imported {} into {}",
+        manifest.source().file_name(),
+        project_dir.display()
+    );
+    Ok(())
+}
+
+/// Runs the render, OCR, detect and (on request) llm/vlm stages over a project.
+fn analyze(
+    project: PathBuf,
+    dpi: u32,
+    ocr_language: String,
+    resume: bool,
+    only: Option<String>,
+    llm_url: String,
+    llm_model: String,
+) -> Result<(), String> {
+    let project = menreiki_project::resolve_project_dir(&project);
+    let stage = |name: &str| {
+        only.as_deref()
+            .map_or(name != "llm" && name != "vlm", |chosen| chosen == name)
+    };
+    if !resume && only.is_none() {
+        menreiki_project::clear_analysis(&project).map_err(|error| error.to_string())?;
+    }
+
+    if stage("render") {
+        let rasterizer = rasterizer_for(&project)?;
+        let page_count = menreiki_project::analyze(
+            &project,
+            rasterizer.as_ref(),
+            dpi,
+            resume,
+            None,
+            &mut |page_index, total| {
+                eprint!("\rrendering page {} / {total}...", page_index + 1);
+                true
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        eprintln!();
+        println!(
+            "rendered {page_count} pages into {}",
+            project.join(menreiki_project::PAGES_DIR).display()
+        );
+    }
+
+    if stage("ocr") {
+        let ocr_engine = ocr_engine(&ocr_language)?;
+        let ocr_count = menreiki_project::ocr_pages(
+            &project,
+            &ocr_engine,
+            resume,
+            None,
+            &mut |page_index, total| {
+                eprint!("\rrecognizing page {} / {total}...", page_index + 1);
+                true
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        eprintln!();
+        println!(
+            "recognized text on {ocr_count} pages into {}",
+            project.join(menreiki_project::OCR_DIR).display()
+        );
+    }
+
+    if stage("ocr") || stage("detect") {
+        let settings =
+            menreiki_project::load_project_settings(&project).map_err(|error| error.to_string())?;
+        let set = menreiki_lang_ja::preset();
+        let set = match &settings.detectors {
+            Some(ids) => set.only(ids),
+            None => set,
+        };
+        let mut rules = set.into_rules();
+        let dictionary =
+            menreiki_project::load_dictionary(&project).map_err(|error| error.to_string())?;
+        rules.extend(menreiki_project::dictionary_rules(&dictionary));
+        menreiki_project::detect_pages(&project, &rules).map_err(|error| error.to_string())?;
+        let total_findings: usize = menreiki_project::load_findings(&project)
+            .map_err(|error| error.to_string())?
+            .iter()
+            .map(|page| page.findings.len())
+            .sum();
+        println!(
+            "detected {total_findings} findings into {}",
+            project.join(menreiki_project::FINDINGS_DIR).display()
+        );
+    }
+
+    if stage("llm") || stage("vlm") {
+        let client = menreiki_inference::InferenceClient::new(&llm_url, &llm_model)
             .map_err(|error| error.to_string())?;
-            for residual in &report.residuals {
-                println!(
-                    "page {:>3}  residual [{}]  {}",
-                    residual.page, residual.term, residual.text
-                );
-            }
-            println!(
-                "audit: {:?} ({} terms checked on {} pages), report at {}",
-                report.verdict,
-                report.checked_terms,
-                report.page_count,
-                menreiki_project::audit_report_path(&project).display()
-            );
-            let unaudited_regions = policy
-                .as_ref()
-                .map_or(0, menreiki_policy::Policy::unaudited_region_rule_count);
-            if unaudited_regions > 0 {
-                eprintln!(
-                    "note: {unaudited_regions} region rule(s) are not checked by the audit; \
-                     inspect the transformed pages visually"
-                );
-            }
-            match report.verdict {
-                menreiki_audit::Verdict::Pass => Ok(()),
-                menreiki_audit::Verdict::Fail => Err(format!(
-                    "{} residual(s) found; the output must not be shared",
-                    report.residuals.len()
-                )),
+        let mut progress = |page_index: u16, total: u16| {
+            eprint!("\rquerying model for page {} / {total}...", page_index + 1);
+            true
+        };
+        let pages = if stage("vlm") {
+            menreiki_project::vlm_detect_pages(&project, &client, &mut progress)
+        } else {
+            menreiki_project::llm_detect_pages(&project, &client, &mut progress)
+        }
+        .map_err(|error| error.to_string())?;
+        eprintln!();
+        println!("model-assisted detection updated findings on {pages} pages");
+    }
+    Ok(())
+}
+
+/// Prints every detector group id of the Japanese preset, one per line.
+fn list_detectors() -> Result<(), String> {
+    for id in menreiki_lang_ja::preset().ids() {
+        println!("{id}");
+    }
+    Ok(())
+}
+
+/// Optionally updates the project's detector selection, then prints it.
+fn detectors(project: PathBuf, set: Vec<String>, all: bool) -> Result<(), String> {
+    let project = menreiki_project::resolve_project_dir(&project);
+    if all || !set.is_empty() {
+        let mut settings =
+            menreiki_project::load_project_settings(&project).map_err(|error| error.to_string())?;
+        settings.detectors = if all { None } else { Some(set) };
+        menreiki_project::save_project_settings(&project, &settings)
+            .map_err(|error| error.to_string())?;
+    }
+    let settings =
+        menreiki_project::load_project_settings(&project).map_err(|error| error.to_string())?;
+    match settings.detectors {
+        Some(ids) => println!("selected: {}", ids.join(", ")),
+        None => println!("all default detectors"),
+    }
+    Ok(())
+}
+
+/// Optionally removes and adds ignore entries, then prints the project's ignore list.
+fn ignore(
+    project: PathBuf,
+    add: Vec<String>,
+    add_category: Option<String>,
+    add_text: Option<String>,
+    remove: Vec<String>,
+) -> Result<(), String> {
+    use menreiki_project::IgnoreEntry;
+    let project = menreiki_project::resolve_project_dir(&project);
+    let changed = !add.is_empty() || !remove.is_empty() || add_text.is_some();
+    if changed {
+        let mut settings =
+            menreiki_project::load_project_settings(&project).map_err(|error| error.to_string())?;
+        settings
+            .ignored
+            .retain(|entry| !remove.iter().any(|text| entry.text() == text));
+        let mut new_entries: Vec<IgnoreEntry> = add.into_iter().map(IgnoreEntry::Text).collect();
+        if let (Some(category), Some(text)) = (add_category, add_text) {
+            new_entries.push(IgnoreEntry::Scoped { text, category });
+        }
+        for entry in new_entries {
+            if !settings.ignored.contains(&entry) {
+                settings.ignored.push(entry);
             }
         }
+        menreiki_project::save_project_settings(&project, &settings)
+            .map_err(|error| error.to_string())?;
+    }
+    let settings =
+        menreiki_project::load_project_settings(&project).map_err(|error| error.to_string())?;
+    for entry in &settings.ignored {
+        match entry {
+            IgnoreEntry::Text(text) => println!("{text}"),
+            IgnoreEntry::Scoped { text, category } => println!("{text}  [{category}]"),
+        }
+    }
+    Ok(())
+}
+
+/// Prints every detected finding with its page and category, then the total.
+fn findings(project: PathBuf) -> Result<(), String> {
+    let project = menreiki_project::resolve_project_dir(&project);
+    let pages = menreiki_project::load_findings(&project).map_err(|error| error.to_string())?;
+    let mut total = 0;
+    for page in &pages {
+        for finding in &page.findings {
+            total += 1;
+            println!(
+                "page {:>3}  [{}]  {}",
+                page.page_index + 1,
+                finding.category,
+                finding.text
+            );
+        }
+    }
+    println!("{total} findings");
+    Ok(())
+}
+
+/// Prints every occurrence of `text` with its page and position, then the total.
+fn search(project: PathBuf, text: String) -> Result<(), String> {
+    let project = menreiki_project::resolve_project_dir(&project);
+    let pages =
+        menreiki_project::search_text(&project, &text).map_err(|error| error.to_string())?;
+    let mut total = 0;
+    for page in &pages {
+        for finding in &page.findings {
+            total += 1;
+            println!(
+                "page {:>3}  at ({:.0}, {:.0})  {}",
+                page.page_index + 1,
+                finding.rect.x,
+                finding.rect.y,
+                finding.text
+            );
+        }
+    }
+    println!("{total} matches");
+    Ok(())
+}
+
+/// Applies the policy file to the project's pages and prints the edit summary.
+fn apply(project: PathBuf, policy: PathBuf, font: PathBuf) -> Result<(), String> {
+    let project = menreiki_project::resolve_project_dir(&project);
+    let policy = menreiki_policy::load_policy(&policy).map_err(|error| error.to_string())?;
+    let summary =
+        menreiki_project::apply(&project, &policy, &font).map_err(|error| error.to_string())?;
+    println!(
+        "applied {} edits across {} pages into {}",
+        summary.edit_count,
+        summary.page_count,
+        project.join(menreiki_project::RENDERS_DIR).display()
+    );
+    Ok(())
+}
+
+/// Writes the sanitized PDF and/or Markdown outputs and prints their paths.
+fn export(project: PathBuf, dpi: u32, format: String, ocr_language: String) -> Result<(), String> {
+    let project = menreiki_project::resolve_project_dir(&project);
+    let wants = |kind: &str| format == kind || format == "all";
+    if wants("pdf") {
+        let output =
+            menreiki_project::export_pdf(&project, dpi, None).map_err(|error| error.to_string())?;
+        println!("exported {}", output.display());
+    }
+    if wants("markdown") {
+        let engine = ocr_engine(&ocr_language)?;
+        let output =
+            menreiki_project::export_markdown(&project, &engine, &mut |page_index, total| {
+                eprint!("\rrecognizing page {} / {total}...", page_index + 1);
+            })
+            .map_err(|error| error.to_string())?;
+        eprintln!();
+        println!("exported {}", output.display());
+    }
+    Ok(())
+}
+
+/// Re-OCRs the transformed pages for residual terms; fails if any remain.
+fn audit(
+    project: PathBuf,
+    policy: Option<PathBuf>,
+    deny_wordlist: Option<PathBuf>,
+    ocr_language: String,
+) -> Result<(), String> {
+    let project = menreiki_project::resolve_project_dir(&project);
+    let policy = policy
+        .map(|path| menreiki_policy::load_policy(&path))
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    let extra_terms = deny_wordlist
+        .map(|path| {
+            std::fs::read_to_string(&path)
+                .map(|text| text.lines().map(str::to_string).collect::<Vec<_>>())
+        })
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .unwrap_or_default();
+    let engine = ocr_engine(&ocr_language)?;
+
+    let report = menreiki_project::audit_output(
+        &project,
+        policy.as_ref(),
+        &extra_terms,
+        &engine,
+        &mut |_, _| true,
+    )
+    .map_err(|error| error.to_string())?;
+    for residual in &report.residuals {
+        println!(
+            "page {:>3}  residual [{}]  {}",
+            residual.page, residual.term, residual.text
+        );
+    }
+    println!(
+        "audit: {:?} ({} terms checked on {} pages), report at {}",
+        report.verdict,
+        report.checked_terms,
+        report.page_count,
+        menreiki_project::audit_report_path(&project).display()
+    );
+    let unaudited_regions = policy
+        .as_ref()
+        .map_or(0, menreiki_policy::Policy::unaudited_region_rule_count);
+    if unaudited_regions > 0 {
+        eprintln!(
+            "note: {unaudited_regions} region rule(s) are not checked by the audit; \
+             inspect the transformed pages visually"
+        );
+    }
+    match report.verdict {
+        menreiki_audit::Verdict::Pass => Ok(()),
+        menreiki_audit::Verdict::Fail => Err(format!(
+            "{} residual(s) found; the output must not be shared",
+            report.residuals.len()
+        )),
     }
 }
 
