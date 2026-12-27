@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 
 use menreiki_render::{build_image_pdf, PdfBuildError};
 
-use crate::layout::{page_image_path, page_render_path, sanitized_pdf_path, OUTPUT_DIR};
+use crate::layout::{
+    page_image_path, page_render_path, plan_path, sanitized_pdf_path, OUTPUT_DIR,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
@@ -19,9 +21,9 @@ pub enum ExportError {
     IncompleteRenders { rendered: u16, pages: u16 },
 }
 
-/// The path of each page to export: transformed renders when any exist,
-/// originals otherwise. A render set that stops short of the page set (an
-/// interrupted apply) is [`ExportError::IncompleteRenders`].
+/// The path of each page to export: transformed renders once apply has
+/// started (its plan exists) or any render exists, originals otherwise. A
+/// render set that stops short of the page set (an interrupted apply) is [`ExportError::IncompleteRenders`].
 fn page_source(project_dir: &Path) -> Result<impl Fn(u16) -> PathBuf + '_, ExportError> {
     let count = |path: &dyn Fn(u16) -> PathBuf| {
         let mut n: u16 = 0;
@@ -30,7 +32,8 @@ fn page_source(project_dir: &Path) -> Result<impl Fn(u16) -> PathBuf + '_, Expor
         }
         n
     };
-    let use_renders = page_render_path(project_dir, 0).exists();
+    let apply_started = plan_path(project_dir).exists();
+    let use_renders = apply_started || page_render_path(project_dir, 0).exists();
     if use_renders {
         let rendered = count(&|i| page_render_path(project_dir, i));
         let pages = count(&|i| page_image_path(project_dir, i));
@@ -49,7 +52,8 @@ fn page_source(project_dir: &Path) -> Result<impl Fn(u16) -> PathBuf + '_, Expor
 
 /// Rebuilds a PDF from the project's page images and returns its path.
 ///
-/// Transformed pages under `renders/` are used when present; otherwise the
+/// Transformed pages under `renders/` are used once apply has started or a
+/// render exists; otherwise the
 /// untransformed `pages/` are exported; renders that cover fewer pages than
 /// `pages/` are [`ExportError::IncompleteRenders`]. The PDF is built from pixels alone,
 /// so nothing from the source document carries over.
