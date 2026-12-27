@@ -540,4 +540,148 @@ mod tests {
 
         assert_eq!(merged.lines.len(), 2);
     }
+
+    fn merged_texts(lines: Vec<OcrLine>) -> Vec<String> {
+        let page = PageOcr {
+            width: 400,
+            height: 400,
+            lines,
+        };
+        let mut texts: Vec<String> = merge_row_fragments(&page)
+            .lines
+            .iter()
+            .map(|line| line.text.replace(' ', ""))
+            .collect();
+        texts.sort();
+        texts
+    }
+
+    #[test]
+    fn close_single_characters_on_a_row_merge_whatever_their_input_order() {
+        // A gap of 1.5 glyphs is wide letter-spacing, still one word.
+        assert_eq!(
+            merged_texts(vec![char_line("犬", 0.0, 0.0), char_line("芝", 50.0, 0.0)]),
+            ["犬芝"]
+        );
+        assert_eq!(
+            merged_texts(vec![char_line("芝", 45.0, 0.0), char_line("犬", 0.0, 0.0)]),
+            ["犬芝"]
+        );
+    }
+
+    #[test]
+    fn close_single_characters_in_a_column_merge_whatever_their_input_order() {
+        for lines in [
+            vec![char_line("犬", 0.0, 0.0), char_line("芝", 0.0, 50.0)],
+            vec![char_line("芝", 0.0, 45.0), char_line("犬", 0.0, 0.0)],
+        ] {
+            let texts = merged_texts(lines);
+            assert!(texts.contains(&"犬芝".to_string()), "{texts:?}");
+            assert!(texts.contains(&"芝犬".to_string()), "{texts:?}");
+        }
+    }
+
+    #[test]
+    fn distant_single_characters_on_a_row_stay_apart() {
+        for lines in [
+            vec![char_line("犬", 0.0, 0.0), char_line("芝", 200.0, 0.0)],
+            vec![char_line("芝", 200.0, 0.0), char_line("犬", 0.0, 0.0)],
+        ] {
+            assert_eq!(merged_texts(lines), ["犬", "芝"]);
+        }
+    }
+
+    #[test]
+    fn distant_single_characters_in_a_column_stay_apart() {
+        for lines in [
+            vec![char_line("犬", 0.0, 0.0), char_line("芝", 0.0, 200.0)],
+            vec![char_line("芝", 0.0, 200.0), char_line("犬", 0.0, 0.0)],
+        ] {
+            assert_eq!(merged_texts(lines), ["犬", "芝"]);
+        }
+    }
+
+    #[test]
+    fn diagonal_single_characters_barely_overlapping_stay_apart() {
+        // Neighbouring characters of different rows and columns, touching by
+        // a sliver of 2 px in both axes: neither a row nor a column.
+        assert_eq!(
+            merged_texts(vec![char_line("犬", 0.0, 0.0), char_line("芝", 18.0, 18.0)]),
+            ["犬", "芝"]
+        );
+    }
+
+    #[test]
+    fn a_slightly_skewed_row_of_single_characters_still_merges() {
+        // A scan tilted so each character sits 6 px lower than the one before:
+        // the run drifts 24 px down over 5 characters, but is still one line.
+        let lines = ["犬", "芝", "重", "工", "業"]
+            .iter()
+            .enumerate()
+            .map(|(index, ch)| char_line(ch, index as f32 * 30.0, index as f32 * 6.0))
+            .collect();
+
+        assert_eq!(merged_texts(lines), ["犬芝重工業"]);
+    }
+
+    #[test]
+    fn a_skewed_row_away_from_the_page_origin_still_merges() {
+        let lines = ["犬", "芝", "重", "工", "業"]
+            .iter()
+            .enumerate()
+            .map(|(index, ch)| {
+                char_line(ch, 100.0 + index as f32 * 30.0, 100.0 + index as f32 * 6.0)
+            })
+            .collect();
+
+        assert_eq!(merged_texts(lines), ["犬芝重工業"]);
+    }
+
+    #[test]
+    fn a_grid_away_from_the_page_origin_stays_separate() {
+        let mut lines = Vec::new();
+        for row in 0..4 {
+            for (col, ch) in ["+", "2", "8"].iter().enumerate() {
+                lines.push(char_line(ch, 100.0 + col as f32 * 25.0, 100.0 + row as f32 * 40.0));
+            }
+        }
+        let page = PageOcr {
+            width: 400,
+            height: 400,
+            lines,
+        };
+
+        assert_eq!(merge_row_fragments(&page).lines.len(), 12);
+    }
+
+    #[test]
+    fn reading_order_keeps_barely_overlapping_rows_apart() {
+        // Two rows whose boxes touch by 2 px of their 20 px height.
+        let words = [jittered("下", 0.0, 118.0), jittered("上", 30.0, 100.0)];
+
+        assert_eq!(reading_order_text(&words), "上 下");
+    }
+
+    #[test]
+    fn reading_order_groups_rows_by_box_centre_not_top() {
+        // A tall glyph and a small one sharing a row's centre line, with a
+        // small row just above and just below.
+        let word = |text: &str, x: f32, y: f32, height: f32| Span {
+            text: text.to_string(),
+            rect: Rect {
+                x,
+                y,
+                width: 20.0,
+                height,
+            },
+        };
+        let words = [
+            word("大", 0.0, 100.0, 60.0),
+            word("小", 30.0, 125.0, 10.0),
+            word("上", 0.0, 85.0, 10.0),
+            word("下", 0.0, 170.0, 10.0),
+        ];
+
+        assert_eq!(reading_order_text(&words), "上 大小 下");
+    }
 }
