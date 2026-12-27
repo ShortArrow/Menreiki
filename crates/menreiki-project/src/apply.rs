@@ -41,8 +41,9 @@ struct PlanPage<'a> {
 
 /// Applies an anonymization policy: expands it into per-page edits, records
 /// the plan under `decisions/plan.json`, and writes transformed page images
-/// to `renders/`. Every page is rendered, edited or not, so `renders/` is
-/// always a complete transformed document.
+/// to `renders/`. Every page is rendered, edited or not. `renders/` is
+/// emptied right after the plan is written, so a run that stops part-way
+/// leaves fewer renders than pages, never pages from an earlier run.
 pub fn apply(
     project_dir: &Path,
     policy: &Policy,
@@ -65,8 +66,12 @@ pub fn apply(
         serde_json::to_string_pretty(&plan_pages).expect("plan is always serializable");
     fs::write(plan_path(project_dir), plan_json).map_err(ApplyError::Write)?;
 
+    let renders_dir = project_dir.join(RENDERS_DIR);
+    if renders_dir.exists() {
+        fs::remove_dir_all(&renders_dir).map_err(ApplyError::Write)?;
+    }
     let font = load_font_if_needed(&plans, font_path)?;
-    fs::create_dir_all(project_dir.join(RENDERS_DIR)).map_err(ApplyError::Write)?;
+    fs::create_dir_all(&renders_dir).map_err(ApplyError::Write)?;
     for (page_index, edits) in plans.iter().enumerate() {
         let page_index = page_index as u16;
         let png =
