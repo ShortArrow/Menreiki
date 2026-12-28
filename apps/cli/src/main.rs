@@ -434,6 +434,11 @@ fn apply(project: PathBuf, policy: PathBuf, font: PathBuf) -> Result<(), String>
 fn export(project: PathBuf, dpi: u32, format: String, ocr_language: String) -> Result<(), String> {
     let project = menreiki_project::resolve_project_dir(&project);
     let wants = |kind: &str| format == kind || format == "all";
+    let applied = menreiki_project::plan_path(&project).exists()
+        || menreiki_project::page_render_path(&project, 0).exists();
+    if !applied {
+        eprintln!("warning: apply has not run; the exported pages are the originals, unmasked");
+    }
     if wants("pdf") {
         let output =
             menreiki_project::export_pdf(&project, dpi, None).map_err(|error| error.to_string())?;
