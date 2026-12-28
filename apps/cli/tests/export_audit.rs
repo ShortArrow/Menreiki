@@ -147,3 +147,34 @@ fn export_after_apply_does_not_warn() {
         .success()
         .stderr(predicates::str::contains("warning").not());
 }
+
+#[test]
+fn markdown_export_after_an_apply_that_failed_on_its_font_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = analyzed_project(&tmp);
+    let policy_path = tmp.path().join("policy.yaml");
+    fs::write(
+        &policy_path,
+        "rules:\n  - match: { category: email }\n    action: { type: replace, value: X }\n",
+    )
+    .unwrap();
+    menreiki()
+        .arg("apply")
+        .arg(&project_dir)
+        .arg("--policy")
+        .arg(&policy_path)
+        .arg("--font")
+        .arg(tmp.path().join("missing.ttf"))
+        .assert()
+        .failure();
+
+    menreiki()
+        .arg("export")
+        .arg(&project_dir)
+        .arg("--format")
+        .arg("markdown")
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("only 0 of 1 pages were transformed"));
+    assert!(!project_dir.join("output").join("sanitized.md").exists());
+}
