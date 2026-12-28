@@ -15,7 +15,8 @@ menreiki-ocr.workspace = true
 menreiki-policy.workspace = true
 menreiki-render.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# preserve_order: saving settings rewrites project.mnrk with its keys where they were.
+serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror.workspace = true
 
 [dev-dependencies]
