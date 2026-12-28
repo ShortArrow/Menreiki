@@ -4,9 +4,8 @@ use std::path::{Path, PathBuf};
 use menreiki_core::{PageOcr, Rect};
 use menreiki_ocr::{OcrEngine, OcrError};
 
-use crate::layout::{
-    page_image_path, page_render_path, sanitized_markdown_path, OUTPUT_DIR,
-};
+use crate::export::{page_source, ExportError};
+use crate::layout::{sanitized_markdown_path, OUTPUT_DIR};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MarkdownError {
@@ -16,6 +15,9 @@ pub enum MarkdownError {
     Read(std::io::Error),
     #[error(transparent)]
     Ocr(#[from] OcrError),
+    /// The page set is not safe to export; see [`page_source`].
+    #[error(transparent)]
+    Source(#[from] ExportError),
     #[error("output could not be written: {0}")]
     Write(std::io::Error),
 }
@@ -24,21 +26,15 @@ pub enum MarkdownError {
 ///
 /// Like the PDF, the Markdown is built only from what is visible on the
 /// (transformed) page images — the pages are re-recognized with `engine`,
-/// so text hidden by masks or erasures cannot leak into the output.
+/// so text hidden by masks or erasures cannot leak into the output. The
+/// pages are chosen as for the PDF, so an interrupted apply is refused.
 /// `on_page` reports per-page progress like the analysis stages.
 pub fn export_markdown(
     project_dir: &Path,
     engine: &dyn OcrEngine,
     on_page: &mut dyn FnMut(u16, u16),
 ) -> Result<PathBuf, MarkdownError> {
-    let use_renders = page_render_path(project_dir, 0).exists();
-    let page_path = |index: u16| {
-        if use_renders {
-            page_render_path(project_dir, index)
-        } else {
-            page_image_path(project_dir, index)
-        }
-    };
+    let page_path = page_source(project_dir)?;
 
     let mut total: u16 = 0;
     while page_path(total).exists() {

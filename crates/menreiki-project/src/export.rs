@@ -24,7 +24,7 @@ pub enum ExportError {
 /// The path of each page to export: transformed renders once apply has
 /// started (its plan exists) or any render exists, originals otherwise. A
 /// render set that stops short of the page set (an interrupted apply) is [`ExportError::IncompleteRenders`].
-fn page_source(project_dir: &Path) -> Result<impl Fn(u16) -> PathBuf + '_, ExportError> {
+pub(crate) fn page_source(project_dir: &Path) -> Result<impl Fn(u16) -> PathBuf + '_, ExportError> {
     let count = |path: &dyn Fn(u16) -> PathBuf| {
         let mut n: u16 = 0;
         while path(n).exists() {
