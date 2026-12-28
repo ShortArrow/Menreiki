@@ -190,6 +190,45 @@ fn import_refuses_a_file_that_is_not_a_pdf_and_creates_nothing() {
 
     let result = import(&input, &project_dir);
 
-    assert!(matches!(result, Err(ImportError::NotPdf)));
+    assert!(matches!(result, Err(ImportError::UnsupportedFormat)));
     assert!(!project_dir.exists());
+}
+
+#[test]
+fn import_accepts_png_and_jpeg_images() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (name, bytes) in [
+        ("scan.png", &b"\x89PNG\r\n\x1a\n rest"[..]),
+        ("photo.JPG", &[0xFF, 0xD8, 0xFF, 0xE0][..]),
+        ("photo.jpeg", &[0xFF, 0xD8, 0xFF, 0xE1][..]),
+    ] {
+        let input = tmp.path().join(name);
+        fs::write(&input, bytes).unwrap();
+
+        let result = import(&input, &tmp.path().join(format!("{name}.menreiki")));
+
+        assert!(result.is_ok(), "{name} was refused: {result:?}");
+    }
+}
+
+#[test]
+fn import_refuses_an_image_under_a_name_its_reader_cannot_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (name, bytes) in [
+        ("scan.pdf", &b"\x89PNG\r\n\x1a\n rest"[..]),
+        ("scan.png", &[0xFF, 0xD8, 0xFF, 0xE0][..]),
+        ("scan.jpg", &b"%PDF-1.7 body"[..]),
+    ] {
+        let input = tmp.path().join(name);
+        fs::write(&input, bytes).unwrap();
+        let project_dir = tmp.path().join(format!("{name}.menreiki"));
+
+        let result = import(&input, &project_dir);
+
+        assert!(
+            matches!(result, Err(ImportError::UnsupportedFormat)),
+            "{name}: {result:?}"
+        );
+        assert!(!project_dir.exists());
+    }
 }

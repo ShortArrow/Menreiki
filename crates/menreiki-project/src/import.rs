@@ -12,8 +12,8 @@ pub enum ImportError {
     Input(std::io::Error),
     #[error("input path has no file name")]
     MissingFileName,
-    #[error("input is not a PDF file; only PDF documents can be imported")]
-    NotPdf,
+    #[error("input content does not match its file name; only PDF, PNG and JPEG files can be imported")]
+    UnsupportedFormat,
     #[error("project directory already exists: {0}")]
     ProjectDirExists(std::path::PathBuf),
     #[error("project could not be written: {0}")]
@@ -24,8 +24,10 @@ pub enum ImportError {
 ///
 /// Copies the original into `source/` under its own file name and writes
 /// `project.mnrk`. Refuses to touch a `project_dir` that already exists so
-/// an existing project can never be silently overwritten. Refuses an input
-/// whose bytes do not start with the PDF header, before anything is written.
+/// an existing project can never be silently overwritten. Refuses, before
+/// anything is written, an input analyze could not read: a `.png`, `.jpg`
+/// or `.jpeg` name must hold that image, and any other name a PDF, because
+/// analyze picks its reader by the name.
 pub fn import(input: &Path, project_dir: &Path) -> Result<ProjectManifest, ImportError> {
     let bytes = fs::read(input).map_err(ImportError::Input)?;
     let file_name = input
@@ -33,11 +35,11 @@ pub fn import(input: &Path, project_dir: &Path) -> Result<ProjectManifest, Impor
         .and_then(|name| name.to_str())
         .ok_or(ImportError::MissingFileName)?;
 
-    if !bytes.starts_with(b"%PDF-") {
-        return Err(ImportError::NotPdf);
-    }
     if project_dir.exists() {
         return Err(ImportError::ProjectDirExists(project_dir.to_path_buf()));
+    }
+    if !content_matches_name(file_name, &bytes) {
+        return Err(ImportError::UnsupportedFormat);
     }
 
     let manifest = ProjectManifest::new(SourceDocument::from_bytes(file_name, &bytes));
@@ -51,6 +53,17 @@ pub fn import(input: &Path, project_dir: &Path) -> Result<ProjectManifest, Impor
     fs::write(project_dir.join(MANIFEST_FILE_NAME), manifest_json).map_err(ImportError::Project)?;
 
     Ok(manifest)
+}
+
+fn content_matches_name(file_name: &str, bytes: &[u8]) -> bool {
+    let name = file_name.to_lowercase();
+    if name.ends_with(".png") {
+        bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+    } else if name.ends_with(".jpg") || name.ends_with(".jpeg") {
+        bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+    } else {
+        bytes.starts_with(b"%PDF-")
+    }
 }
 
 /// What can be said about a project directory that blocked an import.
