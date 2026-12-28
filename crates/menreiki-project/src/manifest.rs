@@ -116,26 +116,43 @@ pub fn load_project_settings(project_dir: &Path) -> Result<ProjectSettings, Load
 
 /// Writes the project-scoped settings back into `project.mnrk`, preserving
 /// identity. Always writes the canonical `project.mnrk` name even if the
-/// project still had a legacy `project.json`.
+/// project still had a legacy `project.json`. Fields this version does not
+/// know, written by a newer one, are kept as they were.
 pub fn save_project_settings(
     project_dir: &Path,
     settings: &ProjectSettings,
 ) -> Result<(), SettingsError> {
-    let mut manifest = load_manifest(project_dir)?;
-    manifest.settings = settings.clone();
+    load_manifest(project_dir)?;
+    let mut manifest: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&read_manifest_text(project_dir)?).map_err(LoadError::from)?;
+    let stored = manifest
+        .entry("settings")
+        .or_insert_with(|| serde_json::Value::Object(Default::default()));
+    if let serde_json::Value::Object(stored) = stored {
+        stored.remove("detectors");
+        stored.remove("ignored");
+        if let serde_json::Value::Object(known) =
+            serde_json::to_value(settings).expect("settings are always serializable")
+        {
+            stored.extend(known);
+        }
+    }
     let json = serde_json::to_string_pretty(&manifest).expect("manifest is always serializable");
     fs::write(project_dir.join(MANIFEST_FILE_NAME), json).map_err(SettingsError::Write)
 }
 
-/// Reads the manifest back from an existing project directory, accepting
-/// the legacy `project.json` name from projects created by older builds.
-pub fn load_manifest(project_dir: &Path) -> Result<ProjectManifest, LoadError> {
+fn read_manifest_text(project_dir: &Path) -> Result<String, LoadError> {
     let path = project_dir.join(MANIFEST_FILE_NAME);
     let path = if path.exists() {
         path
     } else {
         project_dir.join(LEGACY_MANIFEST_FILE_NAME)
     };
-    let text = fs::read_to_string(path).map_err(LoadError::Read)?;
-    Ok(serde_json::from_str(&text)?)
+    fs::read_to_string(path).map_err(LoadError::Read)
+}
+
+/// Reads the manifest back from an existing project directory, accepting
+/// the legacy `project.json` name from projects created by older builds.
+pub fn load_manifest(project_dir: &Path) -> Result<ProjectManifest, LoadError> {
+    Ok(serde_json::from_str(&read_manifest_text(project_dir)?)?)
 }
