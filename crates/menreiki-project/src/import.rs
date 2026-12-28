@@ -12,6 +12,8 @@ pub enum ImportError {
     Input(std::io::Error),
     #[error("input path has no file name")]
     MissingFileName,
+    #[error("input is not a PDF file; only PDF documents can be imported")]
+    NotPdf,
     #[error("project directory already exists: {0}")]
     ProjectDirExists(std::path::PathBuf),
     #[error("project could not be written: {0}")]
@@ -22,7 +24,8 @@ pub enum ImportError {
 ///
 /// Copies the original into `source/` under its own file name and writes
 /// `project.mnrk`. Refuses to touch a `project_dir` that already exists so
-/// an existing project can never be silently overwritten.
+/// an existing project can never be silently overwritten. Refuses an input
+/// whose bytes do not start with the PDF header, before anything is written.
 pub fn import(input: &Path, project_dir: &Path) -> Result<ProjectManifest, ImportError> {
     let bytes = fs::read(input).map_err(ImportError::Input)?;
     let file_name = input
@@ -30,6 +33,9 @@ pub fn import(input: &Path, project_dir: &Path) -> Result<ProjectManifest, Impor
         .and_then(|name| name.to_str())
         .ok_or(ImportError::MissingFileName)?;
 
+    if !bytes.starts_with(b"%PDF-") {
+        return Err(ImportError::NotPdf);
+    }
     if project_dir.exists() {
         return Err(ImportError::ProjectDirExists(project_dir.to_path_buf()));
     }

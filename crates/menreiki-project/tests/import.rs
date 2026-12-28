@@ -180,3 +180,16 @@ fn inspect_and_refused_import_leave_the_existing_project_untouched() {
     );
     assert_eq!(snapshot(&project_dir), before);
 }
+
+#[test]
+fn import_refuses_a_file_that_is_not_a_pdf_and_creates_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("notes.pdf");
+    fs::write(&input, b"plain text, renamed to .pdf").unwrap();
+    let project_dir = tmp.path().join("notes.menreiki");
+
+    let result = import(&input, &project_dir);
+
+    assert!(matches!(result, Err(ImportError::NotPdf)));
+    assert!(!project_dir.exists());
+}
