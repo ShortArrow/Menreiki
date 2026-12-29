@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +14,7 @@ fn import_copies_source_and_writes_manifest() {
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
 
-    let manifest = import(&input, &project_dir).unwrap();
+    let manifest = import(&input, &project_dir, &support::AnyDocument).unwrap();
 
     assert_eq!(manifest.source().file_name(), "spec.pdf");
     assert!(project_dir.join("source").join("spec.pdf").exists());
@@ -35,7 +37,7 @@ fn import_refuses_existing_project_dir() {
     let project_dir = tmp.path().join("occupied.menreiki");
     fs::create_dir(&project_dir).unwrap();
 
-    let result = import(&input, &project_dir);
+    let result = import(&input, &project_dir, &support::AnyDocument);
 
     assert!(matches!(result, Err(ImportError::ProjectDirExists(_))));
 }
@@ -46,7 +48,7 @@ fn import_reports_missing_input() {
     let input = tmp.path().join("missing.pdf");
     let project_dir = tmp.path().join("missing.menreiki");
 
-    let result = import(&input, &project_dir);
+    let result = import(&input, &project_dir, &support::AnyDocument);
 
     assert!(matches!(result, Err(ImportError::Input(_))));
     assert!(!project_dir.exists());
@@ -58,7 +60,7 @@ fn imported_spec() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     (tmp, input, project_dir)
 }
 
@@ -170,7 +172,7 @@ fn inspect_and_refused_import_leave_the_existing_project_untouched() {
 
     for candidate in [&input, &other] {
         inspect_existing_project(candidate, &project_dir);
-        let result = import(candidate, &project_dir);
+        let result = import(candidate, &project_dir, &support::AnyDocument);
         assert!(matches!(result, Err(ImportError::ProjectDirExists(_))));
     }
 
@@ -179,4 +181,83 @@ fn inspect_and_refused_import_leave_the_existing_project_untouched() {
         manifest_before
     );
     assert_eq!(snapshot(&project_dir), before);
+}
+
+struct RefusesEverything;
+
+impl menreiki_render::DocumentRasterizer for RefusesEverything {
+    fn page_count(&self, _document: &[u8]) -> Result<u16, menreiki_render::RasterError> {
+        Err(menreiki_render::RasterError::UnsupportedDocument(
+            "refused".to_string(),
+        ))
+    }
+
+    fn rasterize_page(
+        &self,
+        _document: &[u8],
+        page_index: u16,
+        _dpi: u32,
+    ) -> Result<menreiki_render::PageImage, menreiki_render::RasterError> {
+        Err(menreiki_render::RasterError::Page(page_index, "refused".to_string()))
+    }
+}
+
+#[test]
+fn import_refuses_what_its_reader_cannot_open_and_creates_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("spec.pdf");
+    fs::write(&input, b"%PDF-1.7 fake body").unwrap();
+    let project_dir = tmp.path().join("spec.menreiki");
+
+    let result = import(&input, &project_dir, &RefusesEverything);
+
+    assert!(matches!(result, Err(ImportError::Unreadable(_))));
+    assert!(!project_dir.exists());
+}
+
+#[test]
+fn import_reports_an_existing_project_before_asking_the_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("spec.pdf");
+    fs::write(&input, b"not a document").unwrap();
+    let project_dir = tmp.path().join("occupied.menreiki");
+    fs::create_dir(&project_dir).unwrap();
+
+    let result = import(&input, &project_dir, &RefusesEverything);
+
+    assert!(matches!(result, Err(ImportError::ProjectDirExists(_))));
+}
+
+#[test]
+fn image_names_import_exactly_what_the_image_reader_opens() {
+    use menreiki_render::{DocumentRasterizer, ImageRasterizer};
+    let tmp = tempfile::tempdir().unwrap();
+    let picture = image::DynamicImage::ImageRgb8(image::RgbImage::new(4, 3));
+    let mut files: Vec<(String, Vec<u8>)> = vec![("text.png".into(), b"plain text".to_vec())];
+    for format in image::ImageFormat::all().filter(|format| format.writing_enabled()) {
+        let mut bytes = Vec::new();
+        if picture
+            .write_to(&mut std::io::Cursor::new(&mut bytes), format)
+            .is_ok()
+        {
+            for name in ["scan.png", "scan.jpg", "scan.JPEG"] {
+                files.push((format!("{format:?}-{name}"), bytes.clone()));
+            }
+        }
+    }
+
+    for (name, bytes) in files {
+        let input = tmp.path().join(&name);
+        fs::write(&input, &bytes).unwrap();
+        let project_dir = tmp.path().join(format!("{name}.menreiki"));
+
+        let imported = import(&input, &project_dir, &ImageRasterizer).is_ok();
+
+        assert_eq!(
+            imported,
+            ImageRasterizer.page_count(&bytes).is_ok(),
+            "{name}"
+        );
+        assert_eq!(project_dir.exists(), imported, "{name}");
+    }
 }

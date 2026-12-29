@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 
 use menreiki_core::{OcrLine, PageOcr, Rect, Span};
@@ -28,7 +30,7 @@ fn search_enumerates_matches_across_pages() {
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     fs::create_dir_all(project_dir.join(OCR_DIR)).unwrap();
     let pages = [
         page_with_line("納入元は株式会社アルファです"),
