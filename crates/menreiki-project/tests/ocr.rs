@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 
 use menreiki_core::{OcrLine, PageOcr};
@@ -25,7 +27,7 @@ fn project_with_pages(tmp: &tempfile::TempDir, page_pngs: &[&[u8]]) -> std::path
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     fs::create_dir_all(project_dir.join(PAGES_DIR)).unwrap();
     for (index, png) in page_pngs.iter().enumerate() {
         fs::write(page_image_path(&project_dir, index as u16), png).unwrap();

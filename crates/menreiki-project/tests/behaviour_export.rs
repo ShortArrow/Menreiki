@@ -1,5 +1,7 @@
 //! Cells P6 of docs/BEHAVIOUR.jp.md: export after an interrupted apply.
 
+mod support;
+
 use std::fs;
 use std::io::Cursor;
 
@@ -21,7 +23,7 @@ fn given_three_pages_and_an_apply_stopped_after_page_one_when_exporting_then_it_
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     for index in 0..3 {
         let page = page_image_path(&project_dir, index);
         fs::create_dir_all(page.parent().unwrap()).unwrap();
@@ -43,7 +45,7 @@ fn given_an_apply_stopped_before_its_first_page_when_exporting_then_it_refuses()
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     for index in 0..2 {
         let page = page_image_path(&project_dir, index);
         fs::create_dir_all(page.parent().unwrap()).unwrap();
@@ -66,7 +68,7 @@ fn given_a_second_apply_that_stopped_part_way_when_exporting_then_it_refuses() {
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     let empty_page = menreiki_core::PageOcr {
         width: 10,
         height: 10,
