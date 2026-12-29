@@ -1,6 +1,6 @@
-mod support;
-
 //! Cells P6 of docs/BEHAVIOUR.jp.md: export after an interrupted apply.
+
+mod support;
 
 use std::fs;
 use std::io::Cursor;

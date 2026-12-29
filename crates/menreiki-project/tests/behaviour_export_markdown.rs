@@ -1,7 +1,7 @@
-mod support;
-
 //! Cells P6 of docs/BEHAVIOUR.jp.md for the Markdown export: after an
 //! interrupted apply, the original page text must not leave as sanitized.md.
+
+mod support;
 
 use std::fs;
 use std::path::Path;
