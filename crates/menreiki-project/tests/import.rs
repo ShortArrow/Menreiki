@@ -22,7 +22,7 @@ fn import_copies_source_and_writes_manifest() {
     let manifest_json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(project_dir.join(MANIFEST_FILE_NAME)).unwrap())
             .unwrap();
-    assert_eq!(manifest_json["schema_version"], 1);
+    assert_eq!(manifest_json["schema_version"], 2);
     assert_eq!(
         manifest_json["source"]["sha256"],
         manifest.source().sha256_hex()
