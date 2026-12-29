@@ -90,12 +90,39 @@ impl PdfiumRasterizer {
     }
 }
 
+/// Sorts pdfium's refusal to open `document` into a kind a person can act
+/// on. pdfium reports a file that is not a PDF and a damaged PDF alike, so
+/// the header tells them apart, at the same 1024-byte reach pdfium uses.
+fn open_error(error: PdfiumError, document: &[u8]) -> RasterError {
+    let detail = format!("{error:?}");
+    match error {
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
+            RasterError::PasswordProtected
+        }
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError)
+            if !has_pdf_header(document) =>
+        {
+            RasterError::NotPdf { detail }
+        }
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError) => {
+            RasterError::Damaged { detail }
+        }
+        _ => RasterError::UnsupportedDocument(detail),
+    }
+}
+
+fn has_pdf_header(document: &[u8]) -> bool {
+    document[..document.len().min(1024 + 5)]
+        .windows(5)
+        .any(|window| window == b"%PDF-")
+}
+
 impl DocumentRasterizer for PdfiumRasterizer {
     fn page_count(&self, document: &[u8]) -> Result<u16, RasterError> {
         let document = self
             .pdfium
             .load_pdf_from_byte_slice(document, None)
-            .map_err(|error| RasterError::UnsupportedDocument(error.to_string()))?;
+            .map_err(|error| open_error(error, document))?;
         Ok(document.pages().len())
     }
 
@@ -108,7 +135,7 @@ impl DocumentRasterizer for PdfiumRasterizer {
         let document = self
             .pdfium
             .load_pdf_from_byte_slice(document, None)
-            .map_err(|error| RasterError::UnsupportedDocument(error.to_string()))?;
+            .map_err(|error| open_error(error, document))?;
         let page = document
             .pages()
             .get(page_index)
@@ -132,4 +159,30 @@ fn render_page_to_png(page: &PdfPage<'_>, config: &PdfRenderConfig) -> Result<Pa
         .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
         .map_err(|error| error.to_string())?;
     Ok(PageImage { width, height, png })
+}
+
+#[cfg(test)]
+mod open_error_tests {
+    use super::*;
+
+    #[test]
+    fn a_password_refusal_asks_for_the_password_to_be_removed() {
+        let error = open_error(
+            PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError),
+            b"%PDF-1.7",
+        );
+
+        assert!(matches!(error, RasterError::PasswordProtected));
+        assert!(error.to_string().contains("password"));
+    }
+
+    #[test]
+    fn other_refusals_keep_their_detail_for_diagnosis() {
+        let error = open_error(
+            PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::SecurityError),
+            b"%PDF-1.7",
+        );
+
+        assert!(matches!(error, RasterError::UnsupportedDocument(_)));
+    }
 }
