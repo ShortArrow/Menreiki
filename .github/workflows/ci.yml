@@ -69,12 +69,17 @@ jobs:
     # Windows OCR, so the Japanese OCR capability is installed first.
     name: cargo test (Windows)
     runs-on: windows-latest
+    # Runs so far took 13 to 21 minutes; a hung run should not wait for
+    # GitHub's six-hour default.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
       - name: Install Japanese OCR language capability
+        # About 10 minutes from Windows Update; the step most likely to hang.
+        timeout-minutes: 25
         shell: pwsh
         run: |
           $cap = Get-WindowsCapability -Online -Name "Language.OCR~~~ja-JP*" |
