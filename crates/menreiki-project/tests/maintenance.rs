@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 
 use menreiki_project::{
@@ -11,7 +13,7 @@ fn clear_analysis_removes_derived_artifacts_but_keeps_the_source() {
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     for path in [
         page_image_path(&project_dir, 0),
         page_ocr_path(&project_dir, 0),
@@ -42,7 +44,7 @@ fn clear_analysis_on_a_fresh_project_is_a_no_op() {
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
 
     clear_analysis(&project_dir).unwrap();
 

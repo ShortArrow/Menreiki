@@ -1,3 +1,5 @@
+mod support;
+
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::fs;
@@ -42,7 +44,7 @@ fn project_fixture(tmp: &tempfile::TempDir) -> PathBuf {
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
 
     fs::create_dir_all(project_dir.join(PAGES_DIR)).unwrap();
     fs::create_dir_all(project_dir.join(OCR_DIR)).unwrap();

@@ -10,9 +10,7 @@ pub struct ImageRasterizer;
 
 impl DocumentRasterizer for ImageRasterizer {
     fn page_count(&self, document: &[u8]) -> Result<u16, RasterError> {
-        image::guess_format(document)
-            .map(|_| 1)
-            .map_err(|error| RasterError::UnsupportedDocument(error.to_string()))
+        readable_format(document).map(|_| 1)
     }
 
     fn rasterize_page(
@@ -27,8 +25,7 @@ impl DocumentRasterizer for ImageRasterizer {
                 "an image is a single-page document".to_string(),
             ));
         }
-        let format = image::guess_format(document)
-            .map_err(|error| RasterError::UnsupportedDocument(error.to_string()))?;
+        let format = readable_format(document)?;
         let decoded = image::load_from_memory_with_format(document, format)
             .map_err(|error| RasterError::UnsupportedDocument(error.to_string()))?;
         let width = decoded.width();
@@ -48,6 +45,21 @@ impl DocumentRasterizer for ImageRasterizer {
             encoded
         };
         Ok(PageImage { width, height, png })
+    }
+}
+
+/// The format of `document` when this build can decode it; a format the
+/// image crate recognises but was built without is refused here, not later
+/// in the decoder.
+fn readable_format(document: &[u8]) -> Result<image::ImageFormat, RasterError> {
+    let format = image::guess_format(document)
+        .map_err(|error| RasterError::UnsupportedDocument(error.to_string()))?;
+    if format.reading_enabled() {
+        Ok(format)
+    } else {
+        Err(RasterError::UnsupportedDocument(format!(
+            "{format:?} images are not supported by this build"
+        )))
     }
 }
 

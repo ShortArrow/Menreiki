@@ -1,3 +1,5 @@
+mod support;
+
 //! Cells P6 of docs/BEHAVIOUR.jp.md for the Markdown export: after an
 //! interrupted apply, the original page text must not leave as sanitized.md.
 
@@ -24,7 +26,7 @@ fn project_with_pages(tmp: &Path, pages: u16) -> std::path::PathBuf {
     let input = tmp.join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     for index in 0..pages {
         let page = page_image_path(&project_dir, index);
         fs::create_dir_all(page.parent().unwrap()).unwrap();
