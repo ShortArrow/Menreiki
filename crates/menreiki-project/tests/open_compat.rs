@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 
 use menreiki_project::{
@@ -11,7 +13,7 @@ fn import_writes_the_mnrk_manifest() {
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
 
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
 
     assert!(project_dir.join(MANIFEST_FILE_NAME).exists());
     assert_eq!(MANIFEST_FILE_NAME, "project.mnrk");
@@ -23,7 +25,7 @@ fn legacy_project_json_still_loads() {
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     fs::rename(
         project_dir.join(MANIFEST_FILE_NAME),
         project_dir.join(LEGACY_MANIFEST_FILE_NAME),
@@ -41,7 +43,7 @@ fn resolve_accepts_the_directory_or_the_manifest_file() {
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
 
     assert_eq!(resolve_project_dir(&project_dir), project_dir);
     assert_eq!(

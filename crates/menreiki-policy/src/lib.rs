@@ -586,4 +586,114 @@ rules:
 
         assert!(matches!(result, Err(PlanError::UnknownPageScope(_))));
     }
+
+    fn pinned(text: &str, rect: Rect) -> Finding {
+        Finding {
+            category: "organization".to_string(),
+            text: text.to_string(),
+            rect,
+            detector: "manual".to_string(),
+            note: None,
+            unlocated: false,
+        }
+    }
+
+    const PINNED_RECT: Rect = Rect {
+        x: 40.0,
+        y: 40.0,
+        width: 180.0,
+        height: 22.0,
+    };
+
+    #[test]
+    fn a_pinned_finding_with_other_text_supplies_no_rect() {
+        let policy = parse_policy(
+            "rules:\n  - match: { text: 犬芝重工業株式会社 }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+        let ocr = vec![page_with_text("無関係な本文")];
+        let findings = vec![vec![pinned("猫埼電工", PINNED_RECT)]];
+
+        let plans = plan_page_edits(&policy, &ocr, &findings).unwrap();
+
+        assert!(plans[0].is_empty(), "{:?}", plans[0]);
+    }
+
+    #[test]
+    fn a_pinned_finding_matches_the_rule_text_regardless_of_whitespace() {
+        let policy = parse_policy(
+            "rules:\n  - match: { text: 犬芝 重工業 }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+        let ocr = vec![page_with_text("無関係な本文")];
+        let findings = vec![vec![pinned("犬芝重工業", PINNED_RECT)]];
+
+        let plans = plan_page_edits(&policy, &ocr, &findings).unwrap();
+
+        assert_eq!(plans[0].len(), 1, "{:?}", plans[0]);
+        assert_eq!(plans[0][0].rect, PINNED_RECT);
+    }
+
+    #[test]
+    fn a_pinned_full_width_band_is_not_mistaken_for_the_whole_page() {
+        // A header band spans the page width but only a sliver of its height.
+        let band = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 30.0,
+        };
+        let policy = parse_policy(
+            "rules:\n  - match: { text: 犬芝重工業株式会社 }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+        let ocr = vec![page_with_text("無関係な本文")];
+        let findings = vec![vec![pinned("犬芝重工業株式会社", band)]];
+
+        let plans = plan_page_edits(&policy, &ocr, &findings).unwrap();
+
+        assert_eq!(plans[0].len(), 1, "{:?}", plans[0]);
+        assert_eq!(plans[0][0].rect, band);
+    }
+
+    #[test]
+    fn only_edits_mostly_inside_a_larger_one_are_suppressed_on_every_page() {
+        // Listed smallest-first so the larger edit must win by area, not order.
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 150, y: 150, width: 20, height: 20 }, pages: all }\n    action: { type: mask }\n  - match: { region: { x: 100, y: 100, width: 200, height: 200 }, pages: all }\n    action: { type: mask }\n  - match: { region: { x: 250, y: 250, width: 100, height: 100 }, pages: all }\n    action: { type: mask }\n  - match: { region: { x: 600, y: 600, width: 10, height: 10 }, pages: all }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+        let rect = |x: f32, y: f32, size: f32| Rect {
+            x,
+            y,
+            width: size,
+            height: size,
+        };
+        let ocr = vec![page_with_text("one"), page_with_text("two")];
+
+        let plans = plan_page_edits(&policy, &ocr, &[vec![], vec![]]).unwrap();
+
+        for page in &plans {
+            // The kept set matters, not the order they come out in.
+            let mut rects: Vec<Rect> = page.iter().map(|edit| edit.rect).collect();
+            rects.sort_by(|a, b| a.x.total_cmp(&b.x));
+            assert_eq!(
+                rects,
+                vec![rect(100.0, 100.0, 200.0), rect(250.0, 250.0, 100.0), rect(600.0, 600.0, 10.0)]
+            );
+        }
+    }
+
+    #[test]
+    fn an_edit_in_the_page_corner_inside_a_larger_one_is_suppressed() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: 20, height: 20 } }\n    action: { type: mask }\n  - match: { region: { x: 0, y: 0, width: 200, height: 200 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plans = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap();
+
+        assert_eq!(plans[0].len(), 1, "{:?}", plans[0]);
+        assert_eq!(plans[0][0].rect.width, 200.0);
+    }
 }

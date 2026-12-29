@@ -62,16 +62,22 @@ mod sample {
     include!(concat!(env!("OUT_DIR"), "/sample_manifest.rs"));
 }
 
-/// The rasterizer matching the project's source document: single images
-/// (PNG, JPEG) pass through as one-page documents, everything else goes
-/// through pdfium.
+/// The rasterizer matching the project's source document.
 fn rasterizer_for(
     project_dir: &Path,
 ) -> Result<Box<dyn menreiki_render::DocumentRasterizer>, String> {
     let manifest =
         menreiki_project::load_manifest(project_dir).map_err(|error| error.to_string())?;
-    let name = manifest.source().file_name().to_lowercase();
-    if name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".jpeg") {
+    rasterizer_for_name(manifest.source().file_name())
+}
+
+/// The rasterizer analyze uses for a source of this file name: single
+/// images pass through as one-page documents, everything else goes through
+/// pdfium. Import asks the same reader, so it accepts what analyze reads.
+fn rasterizer_for_name(
+    file_name: &str,
+) -> Result<Box<dyn menreiki_render::DocumentRasterizer>, String> {
+    if menreiki_project::reads_as_image(file_name) {
         Ok(Box::new(menreiki_render::ImageRasterizer))
     } else {
         let library_dir = menreiki_adapter_pdfium::library_dir(Some(EMBEDDED_PDFIUM))
@@ -258,7 +264,13 @@ fn import_document(input: String, project: Option<String>) -> Result<ProjectInfo
     let project_dir = project
         .map(PathBuf::from)
         .unwrap_or_else(|| input.with_extension("menreiki"));
-    menreiki_project::import(&input, &project_dir).map_err(|error| {
+    let file_name = input
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let rasterizer =
+        rasterizer_for_name(file_name).map_err(|message| ImportFailure::Other { message })?;
+    menreiki_project::import(&input, &project_dir, rasterizer.as_ref()).map_err(|error| {
         import_failure(error, |dir| {
             menreiki_project::inspect_existing_project(&input, dir)
         })

@@ -244,4 +244,15 @@ mod tests {
             "words": [ { "category": "c", "text": "t", "futureFlag": 1 } ] }"#;
         assert!(parse_pack(json).is_ok());
     }
+
+    #[test]
+    fn rejects_a_word_with_only_its_category_or_only_its_text_empty() {
+        let empty_category = r#"{ "name": "bad", "displayName": "x", "version": "1",
+            "words": [ { "category": " ", "text": "t" } ] }"#;
+        assert!(matches!(parse_pack(empty_category), Err(PackError::Invalid(_))));
+
+        let empty_text = r#"{ "name": "bad", "displayName": "x", "version": "1",
+            "words": [ { "category": "c", "text": "" } ] }"#;
+        assert!(matches!(parse_pack(empty_text), Err(PackError::Invalid(_))));
+    }
 }

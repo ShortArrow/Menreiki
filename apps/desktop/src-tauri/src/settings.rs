@@ -77,9 +77,27 @@ pub fn load_config() -> Config {
 }
 
 /// Parses `config.toml`; unknown or missing fields fall back to defaults so
-/// an old or hand-edited file never locks the user out.
+/// an old or hand-edited file never locks the user out. A field that cannot
+/// be read falls back alone, so the next save keeps the fields that could.
 pub fn parse_config(text: &str) -> Config {
-    toml::from_str(text).unwrap_or_default()
+    let table: toml::Table = toml::from_str(text).unwrap_or_default();
+    let inference = table
+        .get("inference")
+        .and_then(|value| value.as_table())
+        .cloned()
+        .unwrap_or_default();
+    Config {
+        theme: field(&table, "theme").unwrap_or_default(),
+        ui_language: field(&table, "ui_language").unwrap_or_default(),
+        inference: InferenceConfig {
+            base_url: field(&inference, "base_url").unwrap_or_else(default_inference_url),
+            model: field(&inference, "model").unwrap_or_default(),
+        },
+    }
+}
+
+fn field<T: serde::de::DeserializeOwned>(table: &toml::Table, key: &str) -> Option<T> {
+    table.get(key)?.clone().try_into().ok()
 }
 
 pub fn save_config(config: &Config) -> Result<(), String> {
@@ -140,6 +158,18 @@ mod tests {
     #[test]
     fn broken_config_never_locks_the_user_out() {
         assert_eq!(parse_config("theme = 12345").theme, Theme::Light);
+    }
+
+    #[test]
+    fn one_broken_field_keeps_the_other_settings() {
+        let config = parse_config(
+            "theme = 12345\nui_language = \"en\"\n[inference]\nbase_url = 7\nmodel = \"qwen\"\n",
+        );
+
+        assert_eq!(config.theme, Theme::Light);
+        assert_eq!(config.ui_language, UiLanguage::En);
+        assert_eq!(config.inference.base_url, "http://localhost:11434/v1");
+        assert_eq!(config.inference.model, "qwen");
     }
 
     #[test]

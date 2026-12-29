@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 
 use menreiki_core::{OcrLine, PageOcr, Rect, Span};
@@ -17,7 +19,7 @@ fn fresh_project(tmp: &tempfile::TempDir) -> std::path::PathBuf {
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     project_dir
 }
 

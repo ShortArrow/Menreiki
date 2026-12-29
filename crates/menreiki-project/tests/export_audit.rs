@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -25,7 +27,7 @@ fn project_with_renders(tmp: &tempfile::TempDir, page_count: u16) -> PathBuf {
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     fs::create_dir_all(project_dir.join(RENDERS_DIR)).unwrap();
     for index in 0..page_count {
         fs::write(page_render_path(&project_dir, index), red_png(100, 100)).unwrap();
