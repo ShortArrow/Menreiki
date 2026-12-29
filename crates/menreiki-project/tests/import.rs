@@ -216,7 +216,6 @@ fn import_refuses_an_image_under_a_name_its_reader_cannot_open() {
     let tmp = tempfile::tempdir().unwrap();
     for (name, bytes) in [
         ("scan.pdf", &b"\x89PNG\r\n\x1a\n rest"[..]),
-        ("scan.png", &[0xFF, 0xD8, 0xFF, 0xE0][..]),
         ("scan.jpg", &b"%PDF-1.7 body"[..]),
     ] {
         let input = tmp.path().join(name);
@@ -230,5 +229,18 @@ fn import_refuses_an_image_under_a_name_its_reader_cannot_open() {
             "{name}: {result:?}"
         );
         assert!(!project_dir.exists());
+    }
+}
+
+#[test]
+fn import_reads_a_pdf_header_within_the_first_1024_bytes_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (name, prefix_len, accepted) in [("near.pdf", 1019, true), ("far.pdf", 1020, false)] {
+        let input = tmp.path().join(name);
+        fs::write(&input, [vec![b' '; prefix_len], b"%PDF-1.7".to_vec()].concat()).unwrap();
+
+        let result = import(&input, &tmp.path().join(format!("{name}.menreiki")));
+
+        assert_eq!(result.is_ok(), accepted, "{name}: {result:?}");
     }
 }

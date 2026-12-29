@@ -26,8 +26,8 @@ pub enum ImportError {
 /// `project.mnrk`. Refuses to touch a `project_dir` that already exists so
 /// an existing project can never be silently overwritten. Refuses, before
 /// anything is written, an input analyze could not read: a `.png`, `.jpg`
-/// or `.jpeg` name must hold that image, and any other name a PDF, because
-/// analyze picks its reader by the name.
+/// or `.jpeg` name must hold a PNG or JPEG image, and any other name a PDF,
+/// because analyze picks its reader by the name.
 pub fn import(input: &Path, project_dir: &Path) -> Result<ProjectManifest, ImportError> {
     let bytes = fs::read(input).map_err(ImportError::Input)?;
     let file_name = input
@@ -55,14 +55,17 @@ pub fn import(input: &Path, project_dir: &Path) -> Result<ProjectManifest, Impor
     Ok(manifest)
 }
 
+/// Mirrors how analyze reads a source: an image name goes to the image
+/// reader, which tells PNG from JPEG by the bytes; any other name goes to
+/// pdfium, which finds the PDF header within the first 1024 bytes.
 fn content_matches_name(file_name: &str, bytes: &[u8]) -> bool {
     let name = file_name.to_lowercase();
-    if name.ends_with(".png") {
-        bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-    } else if name.ends_with(".jpg") || name.ends_with(".jpeg") {
-        bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+    if name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".jpeg") {
+        bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
     } else {
-        bytes.starts_with(b"%PDF-")
+        bytes[..bytes.len().min(1024)]
+            .windows(5)
+            .any(|window| window == b"%PDF-")
     }
 }
 
