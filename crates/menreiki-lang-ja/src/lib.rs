@@ -592,4 +592,22 @@ mod tests {
         assert_eq!(findings[0].category, "organization");
         assert_eq!(findings[0].detector, "dictionary");
     }
+
+    #[test]
+    fn literal_rule_written_in_hiragana_matches_katakana_text() {
+        let page = page(&["発注先は株式会社ベータ電機とする"]);
+        let findings = detect_page(&page, &[literal_rule("organization", "株式会社べータ電機")]);
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].text, "株式会社ベータ電機");
+    }
+
+    #[test]
+    fn literal_rule_tolerates_a_hyphen_read_as_another_dash() {
+        let page = page(&["型式 MNRー0042 を参照"]);
+        let findings = detect_page(&page, &[literal_rule("model-number", "MNR-0042")]);
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].text, "MNRー0042");
+    }
 }

@@ -130,4 +130,23 @@ mod tests {
 
         assert_eq!(suggestions, vec!["アルファ技研工業".to_string()]);
     }
+
+    #[test]
+    fn a_name_containing_or_contained_in_a_variant_is_suggested() {
+        // No shared stem at the start: only containment relates them.
+        let entity = entity(&["アルファ技研"]);
+
+        let suggestions = suggest_variants(&entity, ["ファ技研", "新アルファ技研"].into_iter());
+
+        assert_eq!(suggestions, vec!["ファ技研".to_string(), "新アルファ技研".to_string()]);
+    }
+
+    #[test]
+    fn a_two_character_name_can_be_suggested_but_a_single_character_cannot() {
+        let entity = entity(&["アルファ技研"]);
+
+        let suggestions = suggest_variants(&entity, ["研", "技研"].into_iter());
+
+        assert_eq!(suggestions, vec!["技研".to_string()]);
+    }
 }
