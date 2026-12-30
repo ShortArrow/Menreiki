@@ -349,3 +349,45 @@ fn audit_without_renders_fails_before_any_page() {
     assert!(!called);
     assert_eq!(engine.calls.get(), 0);
 }
+
+/// docs/README.jp.md: 「再OCRで照合するのは、決定で置換・マスクしたテキストだけです。」
+/// Apply leaves a candidates file for a page past the last rendered page
+/// unapplied, so the audit must not check its text either.
+#[test]
+fn audit_ignores_candidates_of_a_page_apply_did_not_render() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_with_renders(&tmp, 1);
+    let stray = menreiki_core::Finding {
+        category: "organization".to_string(),
+        text: "株式会社ベータ".to_string(),
+        rect: Rect {
+            x: 1.0,
+            y: 1.0,
+            width: 10.0,
+            height: 5.0,
+        },
+        detector: "regex".to_string(),
+        note: None,
+        unlocated: false,
+    };
+    fs::create_dir_all(project_dir.join(menreiki_project::FINDINGS_DIR)).unwrap();
+    fs::write(menreiki_project::page_findings_path(&project_dir, 0), "[]").unwrap();
+    fs::write(
+        menreiki_project::page_findings_path(&project_dir, 1),
+        serde_json::to_string(&[stray]).unwrap(),
+    )
+    .unwrap();
+    let policy = parse_policy(
+        "rules:\n  - match: { category: organization }\n    action: { type: mask }\n  - match: { text: 株式会社アルファ }\n    action: { type: mask }\n",
+    )
+    .unwrap();
+    let engine = FixedTextOcr {
+        per_page: vec!["株式会社ベータの資料".to_string()],
+        calls: std::cell::Cell::new(0),
+    };
+
+    let report = audit_output(&project_dir, Some(&policy), &[], &engine, &mut |_, _| true).unwrap();
+
+    assert_eq!(report.checked_terms, 1);
+    assert_eq!(report.verdict, Verdict::Pass);
+}
