@@ -170,3 +170,15 @@ fn a_match_inside_one_line_is_not_reported_twice() {
 
     assert_eq!(detect_page(&ocr, &[literal(GAMMA)]).len(), 1);
 }
+
+#[test]
+fn a_part_far_wider_than_its_text_is_dropped_as_inside_one_line() {
+    // Same rule as a match inside one line: a box over six times as wide as
+    // its characters' height times their count is a word-mapping artifact.
+    let ocr = page(vec![
+        line("犬", 10.0, 10.0, 300.0, 20.0),
+        line("芝", 10.0, 40.0, 300.0, 20.0),
+    ]);
+
+    assert!(detect_page(&ocr, &[literal("犬芝")]).is_empty());
+}

@@ -250,9 +250,11 @@ fn detect_across_break(
                     (reported.start()..first.text.len(), &first_words, above),
                     (0..reported.end() - kept, &second_words, below),
                 ];
-                for (range, words, line_rect) in parts {
+                let texts = [&first.text, &second.text];
+                for ((range, words, line_rect), text) in parts.into_iter().zip(texts) {
+                    let part = &text[range.clone()];
                     let rect = rect_for_range(range, words).unwrap_or(line_rect);
-                    if covers_most_of_page(&rect, page) {
+                    if covers_most_of_page(&rect, page) || rect_too_wide_for_text(&rect, part) {
                         continue;
                     }
                     findings.push(Finding {
