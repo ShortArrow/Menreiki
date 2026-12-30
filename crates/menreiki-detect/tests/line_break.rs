@@ -172,13 +172,94 @@ fn a_match_inside_one_line_is_not_reported_twice() {
 }
 
 #[test]
-fn a_part_far_wider_than_its_text_is_dropped_as_inside_one_line() {
-    // Same rule as a match inside one line: a box over six times as wide as
-    // its characters' height times their count is a word-mapping artifact.
+fn a_line_returned_as_one_wide_box_is_masked_whole() {
+    // An engine may return a line as one box; a part too wide for its text
+    // is then masked by the line's box rather than dropped.
     let ocr = page(vec![
         line("犬", 10.0, 10.0, 300.0, 20.0),
         line("芝", 10.0, 40.0, 300.0, 20.0),
     ]);
 
-    assert!(detect_page(&ocr, &[literal("犬芝")]).is_empty());
+    assert_eq!(detect_page(&ocr, &[literal("犬芝")]).len(), 2);
+}
+
+/// A line as the Windows OCR engine returns Japanese: one box per character,
+/// 20 wide, with 一 and ー only 2 high, as in the bundled sample's OCR.
+fn char_line(text: &str, x: f32, y: f32) -> OcrLine {
+    let words = text
+        .chars()
+        .enumerate()
+        .map(|(index, character)| {
+            let flat = matches!(character, '一' | 'ー');
+            Span {
+                text: character.to_string(),
+                rect: Rect {
+                    x: x + index as f32 * 22.0,
+                    y: if flat { y + 9.0 } else { y },
+                    width: 20.0,
+                    height: if flat { 2.0 } else { 20.0 },
+                },
+            }
+        })
+        .collect();
+    OcrLine {
+        text: text.to_string(),
+        words,
+    }
+}
+
+#[test]
+fn a_part_of_flat_glyphs_is_masked() {
+    let ocr = page(vec![
+        char_line("担当は田中", 10.0, 10.0),
+        char_line("一郎とする", 10.0, 40.0),
+    ]);
+
+    let findings = detect_page(&ocr, &[literal("田中一")]);
+
+    assert_eq!(findings.len(), 2, "the half 「一」 must be masked too");
+}
+
+#[test]
+fn a_wrap_from_the_right_edge_to_the_left_edge_is_masked() {
+    let ocr = page(vec![
+        char_line("納入元はガンマ電子株式会社のガンマ", 10.0, 10.0),
+        char_line("電子工業とし、検収はガンマ電子が行う", 10.0, 40.0),
+    ]);
+
+    let findings = detect_page(&ocr, &[literal(GAMMA)]);
+
+    assert_eq!(rows(&findings), vec![10.0, 40.0]);
+}
+
+#[test]
+fn a_part_stretched_along_a_connector_is_masked_by_its_line() {
+    // The second line's first box runs along an arrow: 2 characters in a
+    // box 400 wide on a 20-high line.
+    let mut second = char_line("工業とする", 10.0, 40.0);
+    second.words[0] = Span {
+        text: "工業".to_string(),
+        rect: Rect {
+            x: 10.0,
+            y: 40.0,
+            width: 400.0,
+            height: 20.0,
+        },
+    };
+    second.words.remove(1);
+    let ocr = page(vec![char_line("納入元はガンマ電子", 10.0, 10.0), second]);
+
+    let findings = detect_page(&ocr, &[literal(GAMMA)]);
+
+    // Dropping the half would leave 工業 readable and the audit passing.
+    assert_eq!(rows(&findings), vec![10.0, 40.0]);
+    let second = findings.iter().find(|finding| finding.rect.y == 40.0).unwrap();
+    assert!(second.rect.width >= 400.0, "masked by the whole line's box");
+}
+
+#[test]
+fn flat_glyphs_matched_within_one_line_are_masked() {
+    let ocr = page(vec![char_line("型番は一ー一です", 10.0, 10.0)]);
+
+    assert_eq!(detect_page(&ocr, &[literal("一ー一")]).len(), 1);
 }

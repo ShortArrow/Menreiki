@@ -180,8 +180,9 @@ pub fn detect_page(page: &PageOcr, rules: &[RegexRule]) -> Vec<Finding> {
                 // Drop rects that can only be word-mapping artifacts: a span
                 // covering most of the page, or a box far wider than its text
                 // needs (a thin band stretched along an arrow in a diagram).
+                let line_height = line_rect.map_or(rect.height, |line| line.height);
                 if covers_most_of_page(&rect, page)
-                    || rect_too_wide_for_text(&rect, reported.as_str())
+                    || rect_too_wide_for_text(&rect, reported.as_str(), line_height)
                 {
                     continue;
                 }
@@ -253,8 +254,14 @@ fn detect_across_break(
                 let texts = [&first.text, &second.text];
                 for ((range, words, line_rect), text) in parts.into_iter().zip(texts) {
                     let part = &text[range.clone()];
-                    let rect = rect_for_range(range, words).unwrap_or(line_rect);
-                    if covers_most_of_page(&rect, page) || rect_too_wide_for_text(&rect, part) {
+                    let mut rect = rect_for_range(range, words).unwrap_or(line_rect);
+                    // A part too wide for its text is masked by its whole line
+                    // instead of dropped: dropping it would leave half the
+                    // term readable, and the audit would not see that half.
+                    if rect_too_wide_for_text(&rect, part, line_rect.height) {
+                        rect = line_rect;
+                    }
+                    if covers_most_of_page(&rect, page) {
                         continue;
                     }
                     findings.push(Finding {
@@ -321,9 +328,13 @@ fn covers_most_of_page(rect: &Rect, page: &PageOcr) -> bool {
 /// many times wider is a word-mapping artifact — a box's text unioned with a
 /// distant word along a diagram connector. Long findings (URLs) scale their
 /// width with their length, so they are unaffected.
-fn rect_too_wide_for_text(rect: &Rect, text: &str) -> bool {
+///
+/// `line_height` is the height of the line the text sits on: a run of flat
+/// glyphs (一, ー) has boxes only a few pixels high, so its own height would
+/// make an ordinary width look stretched.
+fn rect_too_wide_for_text(rect: &Rect, text: &str, line_height: f32) -> bool {
     let chars = text.chars().filter(|c| !c.is_whitespace()).count() as f32;
-    chars > 0.0 && rect.height > 0.0 && rect.width > chars * rect.height * 6.0
+    chars > 0.0 && line_height > 0.0 && rect.width > chars * line_height * 6.0
 }
 
 /// Whether `text` is page-numbering boilerplate (only digits and separators,

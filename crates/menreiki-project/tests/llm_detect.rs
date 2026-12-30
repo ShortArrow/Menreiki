@@ -291,3 +291,110 @@ fn a_model_candidate_split_across_a_line_break_is_kept_on_both_lines() {
     rows.sort_by(f32::total_cmp);
     assert_eq!(rows, vec![0.0, 30.0]);
 }
+
+struct LatinDetector;
+
+impl CandidateDetector for LatinDetector {
+    fn detect(&self, _page_text: &str) -> Result<Vec<LlmCandidate>, InferenceError> {
+        Ok(vec![LlmCandidate {
+            category: "organization".to_string(),
+            text: "Alpha Beta".to_string(),
+            reason: String::new(),
+        }])
+    }
+}
+
+/// A name split at its space across a line break keeps the space.
+#[test]
+fn a_latin_name_split_at_a_space_is_recorded_as_the_model_wrote_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("spec.pdf");
+    fs::write(&input, b"%PDF-1.7 fake body").unwrap();
+    let project_dir = tmp.path().join("spec.menreiki");
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
+    fs::create_dir_all(project_dir.join(OCR_DIR)).unwrap();
+    let line = |text: &str, y: f32| OcrLine {
+        text: text.to_string(),
+        words: vec![Span {
+            text: text.to_string(),
+            rect: Rect {
+                x: 0.0,
+                y,
+                width: 500.0,
+                height: 20.0,
+            },
+        }],
+    };
+    let page = PageOcr {
+        width: 1000,
+        height: 1000,
+        lines: vec![line("supplied by Alpha", 0.0), line("Beta Systems", 30.0)],
+    };
+    fs::write(
+        page_ocr_path(&project_dir, 0),
+        serde_json::to_string(&page).unwrap(),
+    )
+    .unwrap();
+
+    llm_detect_pages(&project_dir, &LatinDetector, &mut |_, _| true).unwrap();
+
+    let findings = load_findings(&project_dir).unwrap();
+    let mut rows: Vec<f32> = findings[0]
+        .findings
+        .iter()
+        .filter(|finding| finding.text == "Alpha Beta")
+        .map(|finding| finding.rect.y)
+        .collect();
+    rows.sort_by(f32::total_cmp);
+    assert_eq!(rows, vec![0.0, 30.0]);
+}
+
+struct SpacingDetector;
+
+impl CandidateDetector for SpacingDetector {
+    fn detect(&self, _page_text: &str) -> Result<Vec<LlmCandidate>, InferenceError> {
+        let spelled = |text: &str| LlmCandidate {
+            category: "organization".to_string(),
+            text: text.to_string(),
+            reason: String::new(),
+        };
+        Ok(vec![spelled("Alpha Beta"), spelled("AlphaBeta")])
+    }
+}
+
+#[test]
+fn one_place_is_recorded_once_however_the_model_spaces_the_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("spec.pdf");
+    fs::write(&input, b"%PDF-1.7 fake body").unwrap();
+    let project_dir = tmp.path().join("spec.menreiki");
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
+    fs::create_dir_all(project_dir.join(OCR_DIR)).unwrap();
+    let line = |text: &str, y: f32| OcrLine {
+        text: text.to_string(),
+        words: vec![Span {
+            text: text.to_string(),
+            rect: Rect {
+                x: 0.0,
+                y,
+                width: 500.0,
+                height: 20.0,
+            },
+        }],
+    };
+    let page = PageOcr {
+        width: 1000,
+        height: 1000,
+        lines: vec![line("supplied by Alpha", 0.0), line("Beta Systems", 30.0)],
+    };
+    fs::write(
+        page_ocr_path(&project_dir, 0),
+        serde_json::to_string(&page).unwrap(),
+    )
+    .unwrap();
+
+    llm_detect_pages(&project_dir, &SpacingDetector, &mut |_, _| true).unwrap();
+
+    let places = load_findings(&project_dir).unwrap()[0].findings.len();
+    assert_eq!(places, 2, "one finding per line, not one per spelling");
+}
