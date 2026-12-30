@@ -123,4 +123,30 @@ mod tests {
         assert_eq!(report.checked_terms, 1);
         assert_eq!(report.page_count, 1);
     }
+
+    #[test]
+    fn a_deny_term_split_across_a_line_break_is_a_residual() {
+        let line = |text: &str, y: f32| OcrLine {
+            text: text.to_string(),
+            words: vec![Span {
+                text: text.to_string(),
+                rect: Rect {
+                    x: 10.0,
+                    y,
+                    width: 200.0,
+                    height: 20.0,
+                },
+            }],
+        };
+        let page = PageOcr {
+            width: 1000,
+            height: 1000,
+            lines: vec![line("納入元はガンマ電子", 10.0), line("工業とする", 40.0)],
+        };
+
+        let report = audit_pages(&[page], &["ガンマ電子工業".to_string()]);
+
+        assert_eq!(report.verdict, Verdict::Fail);
+        assert_eq!(report.residuals.len(), 2);
+    }
 }

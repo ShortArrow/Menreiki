@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use menreiki_core::{Finding, PageOcr, Rect, Span};
+use menreiki_core::{Finding, OcrLine, PageOcr, Rect, Span};
 use regex::Regex;
 
 /// A post-match check a rule can carry: given the matched text and the
@@ -29,6 +29,7 @@ pub struct RegexRule {
     detector: String,
     pattern: Regex,
     post_filter: Option<PostFilter>,
+    joins_lines: bool,
 }
 
 impl RegexRule {
@@ -40,12 +41,19 @@ impl RegexRule {
             detector: "regex".to_string(),
             pattern: Regex::new(pattern)?,
             post_filter: None,
+            joins_lines: false,
         })
     }
 
     /// Overrides the detector attribution (e.g. "dictionary").
     pub fn with_detector(mut self, detector: &str) -> Self {
         self.detector = detector.to_string();
+        self
+    }
+
+    /// Lets the rule also match across a line break (see [`detect_page`]).
+    pub fn joining_lines(mut self) -> Self {
+        self.joins_lines = true;
         self
     }
 
@@ -188,7 +196,114 @@ pub fn detect_page(page: &PageOcr, rules: &[RegexRule]) -> Vec<Finding> {
             }
         }
     }
+    for pair in page.lines.windows(2) {
+        findings.extend(detect_across_break(page, &pair[0], &pair[1], rules));
+    }
     findings
+}
+
+/// Matches of line-joining rules that start in `first` and end in `second`,
+/// one finding per line, each carrying the whole matched text. Nothing is
+/// returned unless `second` continues `first` (see [`continues_below`]).
+fn detect_across_break(
+    page: &PageOcr,
+    first: &OcrLine,
+    second: &OcrLine,
+    rules: &[RegexRule],
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let (Some(above), Some(below)) = (line_box(first), line_box(second)) else {
+        return findings;
+    };
+    if !continues_below(&above, &below) {
+        return findings;
+    }
+    let first_words = locate_words(&first.text, &first.words);
+    let second_words = locate_words(&second.text, &second.words);
+    let mut seen = HashSet::new();
+    for rule in rules.iter().filter(|rule| rule.joins_lines) {
+        for kept in joined_heads(&first.text, &second.text) {
+            let joined = format!("{}{}", &first.text[..kept], second.text);
+            for found in rule.pattern.captures_iter(&joined) {
+                let Some(reported) = found.name("keep").or_else(|| found.get(0)) else {
+                    continue;
+                };
+                if reported.start() >= kept || reported.end() <= kept {
+                    continue;
+                }
+                if let Some(post_filter) = rule.post_filter {
+                    let following = joined[reported.end()..].chars().next();
+                    if !post_filter(reported.as_str(), following) {
+                        continue;
+                    }
+                }
+                let key = (
+                    rule.category.clone(),
+                    rule.detector.clone(),
+                    reported.start(),
+                    reported.end() - kept,
+                );
+                if !seen.insert(key) {
+                    continue;
+                }
+                let parts = [
+                    (reported.start()..first.text.len(), &first_words, above),
+                    (0..reported.end() - kept, &second_words, below),
+                ];
+                for (range, words, line_rect) in parts {
+                    let rect = rect_for_range(range, words).unwrap_or(line_rect);
+                    if covers_most_of_page(&rect, page) {
+                        continue;
+                    }
+                    findings.push(Finding {
+                        category: rule.category.clone(),
+                        text: reported.as_str().to_string(),
+                        rect,
+                        detector: rule.detector.clone(),
+                        note: None,
+                        unlocated: false,
+                    });
+                }
+            }
+        }
+    }
+    findings
+}
+
+/// How much of `first` to keep before appending `second`: all of it, and,
+/// when `first` ends in one dash-like character between a Latin letter or
+/// digit and a `second` that starts with one, also all but that dash.
+fn joined_heads(first: &str, second: &str) -> Vec<usize> {
+    let mut heads = vec![first.len()];
+    let mut tail = first.char_indices().rev();
+    let starts_alphanumeric = second.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+    if let (Some((dash_at, dash)), Some((_, before))) = (tail.next(), tail.next()) {
+        if is_dash_like(dash) && before.is_ascii_alphanumeric() && starts_alphanumeric {
+            heads.push(dash_at);
+        }
+    }
+    heads
+}
+
+fn is_dash_like(character: char) -> bool {
+    matches!(character, '-' | '\u{2010}' | '\u{2011}' | '\u{2013}' | '\u{2014}' | '\u{2212}' | '\u{30FC}')
+}
+
+/// The union of a line's word boxes, or `None` for a line without any.
+fn line_box(line: &OcrLine) -> Option<Rect> {
+    union_rects(line.words.iter().map(|word| word.rect))
+}
+
+/// Whether `below` reads as the next line of the same paragraph and column
+/// as `above`: its top at least half `above`'s height lower, a gap of at most
+/// the taller line's height, and a horizontal overlap of at least half the
+/// narrower line's width.
+fn continues_below(above: &Rect, below: &Rect) -> bool {
+    let lower = below.y - above.y >= above.height / 2.0;
+    let close = below.y - (above.y + above.height) <= above.height.max(below.height);
+    let overlap = (above.x + above.width).min(below.x + below.width) - above.x.max(below.x);
+    let same_column = overlap >= above.width.min(below.width) / 2.0;
+    lower && close && same_column
 }
 
 /// Whether `rect` covers so much of the page that it can only be a mis-mapped
