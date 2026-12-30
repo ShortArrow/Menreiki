@@ -15,6 +15,7 @@ use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine as NativeOcrEngine;
 use windows::Storage::Streams::DataWriter;
 
+/// OCR engine backed by the Windows.Media.Ocr recognizer for one language.
 pub struct WindowsOcrEngine {
     engine: NativeOcrEngine,
 }

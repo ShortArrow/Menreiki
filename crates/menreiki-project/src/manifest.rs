@@ -7,11 +7,9 @@ use serde_json::Value;
 
 use crate::layout::{LEGACY_MANIFEST_FILE_NAME, MANIFEST_FILE_NAME};
 
+/// Schema version written into newly created manifests; loading does not check it.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Project-scoped settings, persisted inside `project.mnrk`. These describe
-/// one document and travel with it — as opposed to app-level preferences
-/// (config.toml) and transient UI state (session.json).
 /// A text that should never become a finding in this project — the escape
 /// hatch for heuristic false positives. Two forms:
 /// - a bare string ignores that text under every category;
@@ -28,6 +26,7 @@ pub enum IgnoreEntry {
 }
 
 impl IgnoreEntry {
+    /// The ignored text, in either form.
     pub fn text(&self) -> &str {
         match self {
             IgnoreEntry::Text(text) | IgnoreEntry::Scoped { text, .. } => text,
@@ -50,10 +49,15 @@ impl From<&str> for IgnoreEntry {
     }
 }
 
-fn strip_ws(text: &str) -> String {
+/// `text` with every whitespace character removed, so OCR spacing does not
+/// change what counts as the same text.
+pub(crate) fn strip_ws(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
+/// Project-scoped settings, persisted inside `project.mnrk`. These describe
+/// one document and travel with it — as opposed to app-level preferences
+/// (config.toml) and transient UI state (session.json).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSettings {
     /// Detector group ids this project uses. `None` means all default
@@ -85,15 +89,18 @@ impl ProjectManifest {
         }
     }
 
+    /// Identity of the document this project was imported from.
     pub fn source(&self) -> &SourceDocument {
         &self.source
     }
 
+    /// Project-scoped settings; defaults when the manifest has none.
     pub fn settings(&self) -> &ProjectSettings {
         &self.settings
     }
 }
 
+/// Why the project manifest could not be read or parsed.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
     #[error("project manifest could not be read: {0}")]
@@ -102,6 +109,7 @@ pub enum LoadError {
     Parse(#[from] serde_json::Error),
 }
 
+/// Why project settings could not be saved: the manifest failed to load or to be written.
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
     #[error(transparent)]

@@ -822,7 +822,7 @@ Menreikiは作業状態をプロジェクトとして保存する。
 
 ```text
 example.menreiki/
-├─ project.json
+├─ project.mnrk
 ├─ source/
 │  └─ original.pdf
 ├─ pages/

@@ -7,7 +7,9 @@ use crate::geometry::Rect;
 /// One recognized word and where it sits on the page image.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Span {
+    /// Recognized text of the word.
     pub text: String,
+    /// Bounding box of the word, in page-image pixels.
     pub rect: Rect,
 }
 
@@ -18,7 +20,9 @@ pub struct Span {
 /// [`compose_line_text`] unless the engine's own line text is trustworthy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OcrLine {
+    /// Full text of the line.
     pub text: String,
+    /// Words of the line.
     pub words: Vec<Span>,
 }
 
@@ -253,8 +257,11 @@ fn vertical_overlap(a: &Rect, b: &Rect) -> f32 {
 /// OCR result for a single page image, in that image's pixel coordinates.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PageOcr {
+    /// Page image width in pixels.
     pub width: u32,
+    /// Page image height in pixels.
     pub height: u32,
+    /// Recognized lines in reading order.
     pub lines: Vec<OcrLine>,
 }
 

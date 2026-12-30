@@ -3,8 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
+/// One logical subject and the spellings that all map to a single alias.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entity {
+    /// Identifier of the entity, e.g. "organization-001".
     pub id: String,
     /// Information category, e.g. "organization", "person".
     pub category: String,
@@ -42,7 +44,7 @@ pub fn normalize_name(text: &str) -> String {
 
 /// Spellings from `candidates` that plausibly belong to `entity` and are
 /// not registered yet — same normalized form, containment, or a shared
-/// stem of at least three characters. Deliberately generous: suggestions
+/// prefix of at least three characters. Deliberately generous: suggestions
 /// are confirmed by a human before they join the entity.
 pub fn suggest_variants<'a>(
     entity: &Entity,

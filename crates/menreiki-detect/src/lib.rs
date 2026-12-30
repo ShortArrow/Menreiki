@@ -32,6 +32,8 @@ pub struct RegexRule {
 }
 
 impl RegexRule {
+    /// Compiles `pattern` into a rule reporting `category`, attributed to "regex"
+    /// with no post-filter; errors if `pattern` is not a valid regex.
     pub fn new(category: &str, pattern: &str) -> Result<Self, regex::Error> {
         Ok(Self {
             category: category.to_string(),
@@ -64,6 +66,7 @@ pub struct DetectorGroup {
 }
 
 impl DetectorGroup {
+    /// Creates a group with selection handle `id` holding `rules`.
     pub fn new(id: &str, rules: Vec<RegexRule>) -> Self {
         Self {
             id: id.to_string(),
@@ -71,6 +74,7 @@ impl DetectorGroup {
         }
     }
 
+    /// The selection handle given at construction.
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -90,10 +94,12 @@ pub struct DetectorSet {
 }
 
 impl DetectorSet {
+    /// Creates an empty set.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Appends `groups` in order, skipping any whose id is already present.
     pub fn extend(mut self, groups: impl IntoIterator<Item = DetectorGroup>) -> Self {
         for group in groups {
             if self.seen.insert(group.id.clone()) {
@@ -103,6 +109,7 @@ impl DetectorSet {
         self
     }
 
+    /// Drops the groups whose id is in `disabled`; a dropped id may be added again later.
     pub fn without(mut self, disabled: &[String]) -> Self {
         self.groups
             .retain(|group| !disabled.iter().any(|d| d == &group.id));

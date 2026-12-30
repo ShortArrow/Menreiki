@@ -3,6 +3,7 @@ use std::io::Write;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 
+/// Why [`build_image_pdf`] could not build a PDF from the given page images.
 #[derive(Debug, thiserror::Error)]
 pub enum PdfBuildError {
     #[error("at least one page image is required")]

@@ -23,6 +23,7 @@ impl SourceDocument {
         }
     }
 
+    /// Original file name given at import.
     pub fn file_name(&self) -> &str {
         &self.file_name
     }
@@ -32,6 +33,7 @@ impl SourceDocument {
         &self.sha256
     }
 
+    /// Length of the input, in bytes.
     pub fn byte_len(&self) -> u64 {
         self.byte_len
     }

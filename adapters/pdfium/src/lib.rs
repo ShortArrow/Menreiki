@@ -11,10 +11,12 @@ use menreiki_render::{DocumentRasterizer, PageImage, RasterError};
 use pdfium_render::prelude::*;
 use sha2::{Digest, Sha256};
 
+/// Rasterizer that renders PDF pages to PNG through a bound pdfium library.
 pub struct PdfiumRasterizer {
     pdfium: Pdfium,
 }
 
+/// The pdfium library could not be located, extracted or bound; carries the reason.
 #[derive(Debug, thiserror::Error)]
 #[error("pdfium library could not be loaded: {0}")]
 pub struct BindError(String);
