@@ -245,3 +245,49 @@ fn a_model_candidate_is_kept_at_each_place_on_the_page() {
     assert_eq!(places.len(), 2, "places: {places:?}");
     assert!(places[1] >= 500.0);
 }
+
+/// A name the model reports that wraps onto the next line is a candidate on
+/// both lines, so a category rule masks both halves.
+#[test]
+fn a_model_candidate_split_across_a_line_break_is_kept_on_both_lines() {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("spec.pdf");
+    fs::write(&input, b"%PDF-1.7 fake body").unwrap();
+    let project_dir = tmp.path().join("spec.menreiki");
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
+    fs::create_dir_all(project_dir.join(OCR_DIR)).unwrap();
+    let line = |text: &str, y: f32| OcrLine {
+        text: text.to_string(),
+        words: vec![Span {
+            text: text.to_string(),
+            rect: Rect {
+                x: 0.0,
+                y,
+                width: 500.0,
+                height: 20.0,
+            },
+        }],
+    };
+    let page = PageOcr {
+        width: 1000,
+        height: 1000,
+        lines: vec![line("納入元はガンマ電子", 0.0), line("工業とする", 30.0)],
+    };
+    fs::write(
+        page_ocr_path(&project_dir, 0),
+        serde_json::to_string(&page).unwrap(),
+    )
+    .unwrap();
+
+    llm_detect_pages(&project_dir, &FakeDetector, &mut |_, _| true).unwrap();
+
+    let findings = load_findings(&project_dir).unwrap();
+    let mut rows: Vec<f32> = findings[0]
+        .findings
+        .iter()
+        .filter(|finding| finding.text == "ガンマ電子工業")
+        .map(|finding| finding.rect.y)
+        .collect();
+    rows.sort_by(f32::total_cmp);
+    assert_eq!(rows, vec![0.0, 30.0]);
+}
