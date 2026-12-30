@@ -31,8 +31,12 @@ pub enum LlmDetectError {
 /// Model answers are mapped back to page coordinates through the same
 /// OCR-tolerant matching as search; a candidate the model rephrased (and
 /// that therefore matches nothing on the page) is dropped rather than
-/// shown without a location. Findings that already exist with the same
-/// category and text are kept, not duplicated, so re-running is safe.
+/// shown without a location.
+///
+/// Findings that already exist with the same category, text, and place are
+/// kept rather than duplicated, so re-running is safe. The same text at
+/// another place on the page is a separate finding, because a category rule
+/// edits each finding's place.
 pub fn llm_detect_pages(
     project_dir: &Path,
     detector: &dyn CandidateDetector,
@@ -131,7 +135,11 @@ fn merge_candidates(
         for hit in hits {
             let duplicate = findings
                 .iter()
-                .any(|known| known.category == hit.category && known.text == hit.text);
+                .any(|known| {
+                    known.category == hit.category
+                        && known.text == hit.text
+                        && known.rect == hit.rect
+                });
             if duplicate {
                 continue;
             }
