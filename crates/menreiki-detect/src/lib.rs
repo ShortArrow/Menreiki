@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use menreiki_core::{Finding, OcrLine, PageOcr, Rect, Span};
+use menreiki_core::{Finding, LineBreakPart, OcrLine, PageOcr, Rect, Span};
 use regex::Regex;
 
 /// A post-match check a rule can carry: given the matched text and the
@@ -193,6 +193,7 @@ pub fn detect_page(page: &PageOcr, rules: &[RegexRule]) -> Vec<Finding> {
                     detector: rule.detector.clone(),
                     note: None,
                     unlocated: false,
+                    line_break: None,
                 });
             }
         }
@@ -248,11 +249,12 @@ fn detect_across_break(
                     continue;
                 }
                 let parts = [
-                    (reported.start()..first.text.len(), &first_words, above),
-                    (0..reported.end() - kept, &second_words, below),
+                    (reported.start()..first.text.len(), &first_words, above, LineBreakPart::Head),
+                    (0..reported.end() - kept, &second_words, below, LineBreakPart::Tail),
                 ];
                 let texts = [&first.text, &second.text];
-                for ((range, words, line_rect), text) in parts.into_iter().zip(texts) {
+                let pair_start = findings.len();
+                for ((range, words, line_rect, side), text) in parts.into_iter().zip(texts) {
                     let part = &text[range.clone()];
                     let mut rect = rect_for_range(range, words).unwrap_or(line_rect);
                     // A part too wide for its text is masked by its whole line
@@ -271,7 +273,13 @@ fn detect_across_break(
                         detector: rule.detector.clone(),
                         note: None,
                         unlocated: false,
+                        line_break: Some(side),
                     });
+                }
+                // A part left alone (its partner was dropped) is reported as a
+                // match of its own.
+                if findings.len() - pair_start == 1 {
+                    findings[pair_start].line_break = None;
                 }
             }
         }
@@ -412,6 +420,7 @@ pub fn detect_repeated_lines(pages: &[PageOcr]) -> Vec<Vec<Finding>> {
                 detector: "layout".to_string(),
                 note: None,
                 unlocated: false,
+                line_break: None,
             });
         }
     }

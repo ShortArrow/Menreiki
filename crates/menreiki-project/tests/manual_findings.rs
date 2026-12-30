@@ -35,6 +35,7 @@ fn manual_findings_survive_re_detection() {
             detector: "manual".to_string(),
             note: Some("手動指定（ここを検出）".to_string()),
             unlocated: false,
+            line_break: None,
         },
         Finding {
             category: "phone".to_string(),
@@ -48,6 +49,7 @@ fn manual_findings_survive_re_detection() {
             detector: "regex".to_string(),
             note: None,
             unlocated: false,
+            line_break: None,
         },
     ];
     fs::write(
@@ -132,6 +134,7 @@ fn boxing_a_location_unknown_candidate_stores_the_box() {
         detector: "vlm".to_string(),
         note: None,
         unlocated: true,
+        line_break: None,
     }]);
     let dir = tmp.path();
     let boxed = rect(100.0, 200.0, 240.0, 30.0);
@@ -163,6 +166,7 @@ fn boxing_a_second_occurrence_on_the_same_page_keeps_both() {
         detector: "dictionary".to_string(),
         note: None,
         unlocated: false,
+        line_break: None,
     }]);
     let dir = tmp.path();
     let second = rect(500.0, 600.0, 240.0, 30.0);

@@ -25,4 +25,18 @@ pub struct Finding {
     /// until the reviewer boxes the occurrence. Omitted from JSON when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unlocated: bool,
+    /// For a term split across a line break, which line's part this is.
+    /// Omitted from JSON for a match within one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_break: Option<LineBreakPart>,
+}
+
+/// The two parts of a term split across a line break.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LineBreakPart {
+    /// The part at the end of the first line.
+    Head,
+    /// The part at the start of the next line.
+    Tail,
 }

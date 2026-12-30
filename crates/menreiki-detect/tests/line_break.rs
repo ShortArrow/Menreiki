@@ -6,7 +6,7 @@
 //! line's width. Each line's part is reported as its own finding carrying
 //! the whole matched text.
 
-use menreiki_core::{Finding, OcrLine, PageOcr, Rect, Span};
+use menreiki_core::{Finding, LineBreakPart, OcrLine, PageOcr, Rect, Span};
 use menreiki_detect::{detect_page, RegexRule};
 
 fn line(text: &str, x: f32, y: f32, width: f32, height: f32) -> OcrLine {
@@ -112,8 +112,8 @@ fn lines_in_neighbouring_columns_are_not_joined() {
         ])
     };
 
-    assert_eq!(detect_page(&at(110.0), &[literal(GAMMA)]).len(), 2);
-    assert!(detect_page(&at(110.5), &[literal(GAMMA)]).is_empty());
+    assert_eq!(detect_page(&at(-90.0), &[literal(GAMMA)]).len(), 2);
+    assert!(detect_page(&at(-90.5), &[literal(GAMMA)]).is_empty());
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn a_part_of_flat_glyphs_is_masked() {
 fn a_wrap_from_the_right_edge_to_the_left_edge_is_masked() {
     let ocr = page(vec![
         char_line("納入元はガンマ電子株式会社のガンマ", 10.0, 10.0),
-        char_line("電子工業とし、検収はガンマ電子が行う", 10.0, 40.0),
+        char_line("電子工業とし、検収は当社が行う", 10.0, 40.0),
     ]);
 
     let findings = detect_page(&ocr, &[literal(GAMMA)]);
@@ -247,7 +247,7 @@ fn a_part_stretched_along_a_connector_is_masked_by_its_line() {
         },
     };
     second.words.remove(1);
-    let ocr = page(vec![char_line("納入元はガンマ電子", 10.0, 10.0), second]);
+    let ocr = page(vec![char_line("本件の部品の納入元は、主にガンマ電子", 10.0, 10.0), second]);
 
     let findings = detect_page(&ocr, &[literal(GAMMA)]);
 
@@ -262,4 +262,48 @@ fn flat_glyphs_matched_within_one_line_are_masked() {
     let ocr = page(vec![char_line("型番は一ー一です", 10.0, 10.0)]);
 
     assert_eq!(detect_page(&ocr, &[literal("一ー一")]).len(), 1);
+}
+
+#[test]
+fn each_part_says_which_side_of_the_break_it_is() {
+    let ocr = page(vec![
+        line("納入元はガンマ電子", 10.0, 10.0, 200.0, 20.0),
+        line("工業とする", 10.0, 40.0, 200.0, 20.0),
+    ]);
+
+    let mut findings = detect_page(&ocr, &[literal(GAMMA)]);
+    findings.sort_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
+
+    assert_eq!(findings[0].line_break, Some(LineBreakPart::Head));
+    assert_eq!(findings[1].line_break, Some(LineBreakPart::Tail));
+}
+
+#[test]
+fn a_tail_whose_head_was_dropped_stands_alone() {
+    // The head's box covers most of the page and is dropped; the tail is then
+    // reported as a match of its own, so a replacement is still drawn there.
+    let ocr = page(vec![
+        line("納入元はガンマ電子", 10.0, 10.0, 980.0, 600.0),
+        line("工業とする", 10.0, 700.0, 980.0, 20.0),
+    ]);
+
+    let findings = detect_page(&ocr, &[literal(GAMMA)]);
+
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].rect.y, 700.0);
+    assert_eq!(findings[0].line_break, None);
+}
+
+#[test]
+fn a_head_whose_tail_was_dropped_stands_alone() {
+    let ocr = page(vec![
+        line("納入元はガンマ電子", 10.0, 10.0, 980.0, 20.0),
+        line("工業とする", 10.0, 40.0, 980.0, 600.0),
+    ]);
+
+    let findings = detect_page(&ocr, &[literal(GAMMA)]);
+
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].rect.y, 10.0);
+    assert_eq!(findings[0].line_break, None);
 }

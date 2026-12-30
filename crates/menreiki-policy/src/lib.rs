@@ -300,6 +300,7 @@ mod tests {
             detector: "regex".to_string(),
             note: None,
             unlocated: false,
+            line_break: None,
         }
     }
 
@@ -488,6 +489,7 @@ rules:
             detector: "manual".to_string(),
             note: None,
             unlocated: false,
+            line_break: None,
         }]];
 
         let plans = plan_page_edits(&policy, &ocr, &findings).unwrap();
@@ -515,6 +517,7 @@ rules:
             detector: "vlm".to_string(),
             note: None,
             unlocated: true,
+            line_break: None,
         }]];
 
         let plans = plan_page_edits(&policy, &ocr, &findings).unwrap();
@@ -595,6 +598,7 @@ rules:
             detector: "manual".to_string(),
             note: None,
             unlocated: false,
+            line_break: None,
         }
     }
 
@@ -695,5 +699,34 @@ rules:
 
         assert_eq!(plans[0].len(), 1, "{:?}", plans[0]);
         assert_eq!(plans[0][0].rect.width, 200.0);
+    }
+
+    #[test]
+    fn a_replacement_split_across_a_line_break_is_drawn_on_both_lines() {
+        // Each line's part draws the value, so no part is ever left without
+        // it; the value then reads twice.
+        let line = |text: &str, y: f32| OcrLine {
+            text: text.to_string(),
+            words: vec![Span {
+                text: text.to_string(),
+                rect: Rect { x: 10.0, y, width: 200.0, height: 20.0 },
+            }],
+        };
+        let ocr = PageOcr {
+            width: 1000,
+            height: 1000,
+            lines: vec![line("納入元はガンマ電子", 10.0), line("工業とする", 40.0)],
+        };
+        let policy = parse_policy(
+            "rules:\n  - match: { text: ガンマ電子工業 }\n    action: { type: replace, value: 取引先A }\n",
+        )
+        .unwrap();
+
+        let edits = plan_page_edits(&policy, &[ocr], &[vec![]]).unwrap().remove(0);
+
+        assert_eq!(edits.len(), 2);
+        assert!(edits
+            .iter()
+            .all(|edit| matches!(&edit.style, EditStyle::ReplaceText { text, .. } if text == "取引先A")));
     }
 }

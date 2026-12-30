@@ -127,6 +127,7 @@ fn merge_candidates(
                     detector: detector_name.to_string(),
                     note,
                     unlocated: true,
+                    line_break: None,
                 });
             }
             continue;
