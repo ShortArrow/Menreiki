@@ -9,7 +9,7 @@ PDFレンダリングに使用しています。配布物にはPDFiumのバイ�
 
 PDFiumはBSD 3-Clause LicenseとApache License 2.0のデュアルライセンスで
 提供されています。Apache License 2.0の全文はリポジトリの
-[LICENSE-APACHE](LICENSE-APACHE) と同一です。BSD 3-Clause Licenseの条文:
+[LICENSE-APACHE](../LICENSE-APACHE) と同一です。BSD 3-Clause Licenseの条文:
 
 ```text
 Copyright 2014 The PDFium Authors

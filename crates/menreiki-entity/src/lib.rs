@@ -3,8 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
+/// One logical subject and the spellings that all map to a single alias.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entity {
+    /// Identifier of the entity, e.g. "organization-001".
     pub id: String,
     /// Information category, e.g. "organization", "person".
     pub category: String,
@@ -42,7 +44,7 @@ pub fn normalize_name(text: &str) -> String {
 
 /// Spellings from `candidates` that plausibly belong to `entity` and are
 /// not registered yet — same normalized form, containment, or a shared
-/// stem of at least three characters. Deliberately generous: suggestions
+/// prefix of at least three characters. Deliberately generous: suggestions
 /// are confirmed by a human before they join the entity.
 pub fn suggest_variants<'a>(
     entity: &Entity,
@@ -129,5 +131,24 @@ mod tests {
             suggest_variants(&entity, ["アルファ技研", "アルファ技研工業"].into_iter());
 
         assert_eq!(suggestions, vec!["アルファ技研工業".to_string()]);
+    }
+
+    #[test]
+    fn a_name_containing_or_contained_in_a_variant_is_suggested() {
+        // No shared stem at the start: only containment relates them.
+        let entity = entity(&["アルファ技研"]);
+
+        let suggestions = suggest_variants(&entity, ["ファ技研", "新アルファ技研"].into_iter());
+
+        assert_eq!(suggestions, vec!["ファ技研".to_string(), "新アルファ技研".to_string()]);
+    }
+
+    #[test]
+    fn a_two_character_name_can_be_suggested_but_a_single_character_cannot() {
+        let entity = entity(&["アルファ技研"]);
+
+        let suggestions = suggest_variants(&entity, ["研", "技研"].into_iter());
+
+        assert_eq!(suggestions, vec!["技研".to_string()]);
     }
 }

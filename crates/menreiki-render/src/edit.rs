@@ -11,6 +11,7 @@ const PAPER_WHITE: Rgba<u8> = Rgba([255, 255, 255, 255]);
 const MASK_BLACK: Rgba<u8> = Rgba([0, 0, 0, 255]);
 const TEXT_BLACK: Rgba<u8> = Rgba([16, 16, 16, 255]);
 
+/// Why a font could not be loaded or edits could not be applied to a page image.
 #[derive(Debug, thiserror::Error)]
 pub enum EditError {
     #[error("page image could not be decoded: {0}")]

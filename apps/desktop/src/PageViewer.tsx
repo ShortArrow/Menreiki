@@ -112,7 +112,8 @@ export default function PageViewer(props: {
   }, [props.focusNonce]);
 
   // Ctrl+wheel zooms (anchored at the cursor), Shift+wheel scrolls
-  // horizontally; a plain wheel keeps the browser's vertical scroll. The
+  // horizontally; a plain wheel keeps the browser's vertical scroll, except
+  // that with scroll-to-flip on, a wheel at the page edge turns the page. The
   // listener is non-passive so it can preventDefault the browser's own
   // Ctrl+wheel page zoom.
   useEffect(() => {

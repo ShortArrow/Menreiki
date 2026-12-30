@@ -6,6 +6,7 @@
 
 use menreiki_core::PageOcr;
 
+/// Why an OCR engine could not be created or could not recognize a page.
 #[derive(Debug, thiserror::Error)]
 pub enum OcrError {
     #[error("page image could not be decoded: {0}")]
@@ -21,5 +22,6 @@ pub enum OcrError {
 /// Results are reported in the coordinates of the supplied image, whatever
 /// internal scaling the backend applies.
 pub trait OcrEngine {
+    /// Returns the lines and words found in `png`, with rects in pixels of that image.
     fn recognize(&self, png: &[u8]) -> Result<PageOcr, OcrError>;
 }

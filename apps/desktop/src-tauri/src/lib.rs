@@ -1,6 +1,6 @@
 //! Menreiki desktop backend: Tauri commands wrapping the workflow crates.
 //!
-//! Every command works on a project directory created by `import`. Long
+//! Project commands work on a project directory created by `import`. Long
 //! operations run on a blocking thread and report progress through the
 //! `analyze-progress` event.
 
@@ -62,16 +62,22 @@ mod sample {
     include!(concat!(env!("OUT_DIR"), "/sample_manifest.rs"));
 }
 
-/// The rasterizer matching the project's source document: single images
-/// (PNG, JPEG) pass through as one-page documents, everything else goes
-/// through pdfium.
+/// The rasterizer matching the project's source document.
 fn rasterizer_for(
     project_dir: &Path,
 ) -> Result<Box<dyn menreiki_render::DocumentRasterizer>, String> {
     let manifest =
         menreiki_project::load_manifest(project_dir).map_err(|error| error.to_string())?;
-    let name = manifest.source().file_name().to_lowercase();
-    if name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".jpeg") {
+    rasterizer_for_name(manifest.source().file_name())
+}
+
+/// The rasterizer analyze uses for a source of this file name: single
+/// images pass through as one-page documents, everything else goes through
+/// pdfium. Import asks the same reader, so it accepts what analyze reads.
+fn rasterizer_for_name(
+    file_name: &str,
+) -> Result<Box<dyn menreiki_render::DocumentRasterizer>, String> {
+    if menreiki_project::reads_as_image(file_name) {
         Ok(Box::new(menreiki_render::ImageRasterizer))
     } else {
         let library_dir = menreiki_adapter_pdfium::library_dir(Some(EMBEDDED_PDFIUM))
@@ -258,7 +264,13 @@ fn import_document(input: String, project: Option<String>) -> Result<ProjectInfo
     let project_dir = project
         .map(PathBuf::from)
         .unwrap_or_else(|| input.with_extension("menreiki"));
-    menreiki_project::import(&input, &project_dir).map_err(|error| {
+    let file_name = input
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let rasterizer =
+        rasterizer_for_name(file_name).map_err(|message| ImportFailure::Other { message })?;
+    menreiki_project::import(&input, &project_dir, rasterizer.as_ref()).map_err(|error| {
         import_failure(error, |dir| {
             menreiki_project::inspect_existing_project(&input, dir)
         })
@@ -922,6 +934,22 @@ fn rects_overlap(a: &menreiki_core::Rect, b: &menreiki_core::Rect) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
+/// The source image of a 0-based page, decoded.
+fn load_page_image(project_dir: &Path, page: u16) -> Result<image::DynamicImage, String> {
+    let png = std::fs::read(menreiki_project::page_image_path(project_dir, page))
+        .map_err(|error| error.to_string())?;
+    image::load_from_memory(&png).map_err(|error| error.to_string())
+}
+
+/// `image` encoded as PNG bytes.
+fn encode_png(image: &image::DynamicImage) -> Result<Vec<u8>, String> {
+    let mut buffer = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut buffer), image::ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(buffer)
+}
+
 /// Re-runs OCR on just the boxed page region (padded and upscaled), which
 /// reads far more accurately than fishing words out of the whole-page result:
 /// the engine sees only the target text, and small glyphs gain resolution.
@@ -935,9 +963,7 @@ async fn read_region(
     tauri::async_runtime::spawn_blocking(move || {
         use menreiki_ocr::OcrEngine;
 
-        let png = std::fs::read(menreiki_project::page_image_path(Path::new(&project), page))
-            .map_err(|error| error.to_string())?;
-        let image = image::load_from_memory(&png).map_err(|error| error.to_string())?;
+        let image = load_page_image(Path::new(&project), page)?;
         let (iw, ih) = (image.width() as f32, image.height() as f32);
         // Pad a few pixels so glyph edges at the box border survive.
         let pad = 4.0;
@@ -957,9 +983,7 @@ async fn read_region(
         } else {
             crop
         };
-        let mut buffer = Vec::new();
-        crop.write_to(&mut std::io::Cursor::new(&mut buffer), image::ImageFormat::Png)
-            .map_err(|error| error.to_string())?;
+        let buffer = encode_png(&crop)?;
 
         let (engine, _) = ocr_engine(&ocr_language)?;
         let recognized = engine.recognize(&buffer).map_err(|error| error.to_string())?;
@@ -1030,9 +1054,7 @@ async fn vlm_in_region(
             &config.inference.model,
         )
         .map_err(|error| error.to_string())?;
-        let png = std::fs::read(menreiki_project::page_image_path(Path::new(&project), page))
-            .map_err(|error| error.to_string())?;
-        let image = image::load_from_memory(&png).map_err(|error| error.to_string())?;
+        let image = load_page_image(Path::new(&project), page)?;
         let (iw, ih) = (image.width(), image.height());
         let x = rect.x.max(0.0) as u32;
         let y = rect.y.max(0.0) as u32;
@@ -1045,12 +1067,7 @@ async fn vlm_in_region(
             (rect.width.max(1.0) as u32).min(iw - x),
             (rect.height.max(1.0) as u32).min(ih - y),
         );
-        let mut buffer = Vec::new();
-        crop.write_to(
-            &mut std::io::Cursor::new(&mut buffer),
-            image::ImageFormat::Png,
-        )
-        .map_err(|error| error.to_string())?;
+        let buffer = encode_png(&crop)?;
         Ok(
             menreiki_inference::detect_candidates_in_image(&client, &buffer)
                 .map_err(|error| error.to_string())?

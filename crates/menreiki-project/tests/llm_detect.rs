@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 
 use menreiki_core::{OcrLine, PageOcr, Rect, Span};
@@ -34,7 +36,7 @@ fn model_candidates_are_located_merged_and_hallucinations_dropped() {
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     fs::create_dir_all(project_dir.join(OCR_DIR)).unwrap();
     let page = PageOcr {
         width: 1000,
@@ -116,7 +118,7 @@ fn vlm_candidates_missing_from_ocr_become_whole_page_findings() {
     let input = tmp.path().join("spec.pdf");
     fs::write(&input, b"%PDF-1.7 fake body").unwrap();
     let project_dir = tmp.path().join("spec.menreiki");
-    import(&input, &project_dir).unwrap();
+    import(&input, &project_dir, &support::AnyDocument).unwrap();
     fs::create_dir_all(project_dir.join(OCR_DIR)).unwrap();
     fs::create_dir_all(project_dir.join(PAGES_DIR)).unwrap();
     let page = PageOcr {

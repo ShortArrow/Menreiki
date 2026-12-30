@@ -31,7 +31,7 @@ $bitmapJp.Save((Join-Path $outDir 'ocr-japanese.png'), [System.Drawing.Imaging.I
 $bitmapJp.Dispose()
 
 if (Get-Command typst -ErrorAction SilentlyContinue) {
-    # Every .typ under typst/ is a use-case fixture (see typst/README.jp.md);
+    # Every .typ under typst/ is a use-case fixture (see test-documents/typst/README.jp.md);
     # each compiles to test-documents/<name>.pdf.
     foreach ($source in Get-ChildItem (Join-Path $outDir 'typst') -Filter '*.typ') {
         $pdf = Join-Path $outDir ($source.BaseName + '.pdf')

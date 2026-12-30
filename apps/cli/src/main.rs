@@ -193,8 +193,13 @@ fn run(cli: Cli) -> Result<(), String> {
 /// Imports a document into a new project directory and prints where it went.
 fn import(input: PathBuf, project: Option<PathBuf>) -> Result<(), String> {
     let project_dir = project.unwrap_or_else(|| default_project_dir(&input));
-    let manifest =
-        menreiki_project::import(&input, &project_dir).map_err(|error| error.to_string())?;
+    let file_name = input
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let rasterizer = rasterizer_for_name(file_name)?;
+    let manifest = menreiki_project::import(&input, &project_dir, rasterizer.as_ref())
+        .map_err(|error| error.to_string())?;
     println!(
         "imported {} into {}",
         manifest.source().file_name(),
@@ -434,6 +439,11 @@ fn apply(project: PathBuf, policy: PathBuf, font: PathBuf) -> Result<(), String>
 fn export(project: PathBuf, dpi: u32, format: String, ocr_language: String) -> Result<(), String> {
     let project = menreiki_project::resolve_project_dir(&project);
     let wants = |kind: &str| format == kind || format == "all";
+    let applied = menreiki_project::plan_path(&project).exists()
+        || menreiki_project::page_render_path(&project, 0).exists();
+    if !applied {
+        eprintln!("warning: apply has not run; the exported pages are the originals, unmasked");
+    }
     if wants("pdf") {
         let output =
             menreiki_project::export_pdf(&project, dpi, None).map_err(|error| error.to_string())?;
@@ -522,15 +532,22 @@ fn default_project_dir(input: &Path) -> PathBuf {
 static EMBEDDED_PDFIUM: &[u8] =
     include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vendor/pdfium/pdfium.dll"));
 
-/// The rasterizer matching the project's source document: single images
-/// (PNG, JPEG) pass through as one-page documents, everything else goes
-/// through pdfium.
+/// The rasterizer matching the project's source document.
 fn rasterizer_for(
     project: &Path,
 ) -> Result<Box<dyn menreiki_render::DocumentRasterizer>, String> {
-    let manifest = menreiki_project::load_manifest(project).map_err(|error| error.to_string())?;
-    let name = manifest.source().file_name().to_lowercase();
-    if name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".jpeg") {
+    let manifest =
+        menreiki_project::load_manifest(project).map_err(|error| error.to_string())?;
+    rasterizer_for_name(manifest.source().file_name())
+}
+
+/// The rasterizer analyze uses for a source of this file name: single
+/// images pass through as one-page documents, everything else goes through
+/// pdfium. Import asks the same reader, so it accepts what analyze reads.
+fn rasterizer_for_name(
+    file_name: &str,
+) -> Result<Box<dyn menreiki_render::DocumentRasterizer>, String> {
+    if menreiki_project::reads_as_image(file_name) {
         Ok(Box::new(menreiki_render::ImageRasterizer))
     } else {
         let library_dir = menreiki_adapter_pdfium::library_dir(Some(EMBEDDED_PDFIUM))

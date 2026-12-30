@@ -9,6 +9,7 @@ use menreiki_detect::detect_page;
 use menreiki_lang_ja::literal_rule;
 use serde::Serialize;
 
+/// Outcome of an audit: `Pass` when no deny term was found on any page, `Fail` otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Verdict {
@@ -25,14 +26,20 @@ pub struct Residual {
     pub term: String,
     /// The text as recognized on the page.
     pub text: String,
+    /// Where the match was found, in that page image's pixels.
     pub rect: Rect,
 }
 
+/// Result of [`audit_pages`] over a set of transformed pages.
 #[derive(Debug, Serialize)]
 pub struct AuditReport {
+    /// `Fail` exactly when `residuals` is non-empty.
     pub verdict: Verdict,
+    /// Number of deny terms searched for.
     pub checked_terms: usize,
+    /// Number of pages searched.
     pub page_count: usize,
+    /// Every match of every deny term, grouped by term in input order.
     pub residuals: Vec<Residual>,
 }
 

@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use menreiki_test_support::minimal_pdf_with_text;
+use predicates::prelude::PredicateBooleanExt;
 
 fn pdfium_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -106,4 +107,74 @@ fn untouched_document_fails_audit_against_a_wordlist() {
         .assert()
         .failure()
         .stdout(predicates::str::contains("residual"));
+}
+
+#[test]
+fn export_before_apply_warns_that_the_pages_are_untransformed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = analyzed_project(&tmp);
+
+    menreiki()
+        .arg("export")
+        .arg(&project_dir)
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("warning: apply has not run"));
+}
+
+#[test]
+fn export_after_apply_does_not_warn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = analyzed_project(&tmp);
+    let policy_path = tmp.path().join("policy.yaml");
+    fs::write(
+        &policy_path,
+        "rules:\n  - match: { category: email }\n    action: { type: mask }\n",
+    )
+    .unwrap();
+    menreiki()
+        .arg("apply")
+        .arg(&project_dir)
+        .arg("--policy")
+        .arg(&policy_path)
+        .assert()
+        .success();
+
+    menreiki()
+        .arg("export")
+        .arg(&project_dir)
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("warning").not());
+}
+
+#[test]
+fn markdown_export_after_an_apply_that_failed_on_its_font_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = analyzed_project(&tmp);
+    let policy_path = tmp.path().join("policy.yaml");
+    fs::write(
+        &policy_path,
+        "rules:\n  - match: { category: email }\n    action: { type: replace, value: X }\n",
+    )
+    .unwrap();
+    menreiki()
+        .arg("apply")
+        .arg(&project_dir)
+        .arg("--policy")
+        .arg(&policy_path)
+        .arg("--font")
+        .arg(tmp.path().join("missing.ttf"))
+        .assert()
+        .failure();
+
+    menreiki()
+        .arg("export")
+        .arg(&project_dir)
+        .arg("--format")
+        .arg("markdown")
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("only 0 of 1 pages were transformed"));
+    assert!(!project_dir.join("output").join("sanitized.md").exists());
 }

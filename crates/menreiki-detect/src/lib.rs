@@ -32,6 +32,8 @@ pub struct RegexRule {
 }
 
 impl RegexRule {
+    /// Compiles `pattern` into a rule reporting `category`, attributed to "regex"
+    /// with no post-filter; errors if `pattern` is not a valid regex.
     pub fn new(category: &str, pattern: &str) -> Result<Self, regex::Error> {
         Ok(Self {
             category: category.to_string(),
@@ -64,6 +66,7 @@ pub struct DetectorGroup {
 }
 
 impl DetectorGroup {
+    /// Creates a group with selection handle `id` holding `rules`.
     pub fn new(id: &str, rules: Vec<RegexRule>) -> Self {
         Self {
             id: id.to_string(),
@@ -71,6 +74,7 @@ impl DetectorGroup {
         }
     }
 
+    /// The selection handle given at construction.
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -90,10 +94,12 @@ pub struct DetectorSet {
 }
 
 impl DetectorSet {
+    /// Creates an empty set.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Appends `groups` in order, skipping any whose id is already present.
     pub fn extend(mut self, groups: impl IntoIterator<Item = DetectorGroup>) -> Self {
         for group in groups {
             if self.seen.insert(group.id.clone()) {
@@ -103,6 +109,7 @@ impl DetectorSet {
         self
     }
 
+    /// Drops the groups whose id is in `disabled`; a dropped id may be added again later.
     pub fn without(mut self, disabled: &[String]) -> Self {
         self.groups
             .retain(|group| !disabled.iter().any(|d| d == &group.id));
@@ -650,5 +657,122 @@ mod tests {
         let findings = detect_repeated_lines(&pages);
 
         assert!(findings.iter().all(|page| page.is_empty()));
+    }
+
+    #[test]
+    fn a_group_reports_the_id_it_was_given() {
+        assert_eq!(group("phone-jp", "x").id(), "phone-jp");
+    }
+
+    fn one_line_page(text: &str, rect: Rect) -> PageOcr {
+        PageOcr {
+            width: 1000,
+            height: 1000,
+            lines: vec![OcrLine {
+                text: text.to_string(),
+                words: vec![Span {
+                    text: text.to_string(),
+                    rect,
+                }],
+            }],
+        }
+    }
+
+    #[test]
+    fn a_match_on_a_page_of_unknown_size_is_kept() {
+        let page = PageOcr {
+            width: 0,
+            height: 0,
+            ..page(&["Contact: taro@example.com today"])
+        };
+        let rules = vec![RegexRule::new("email", r"\S+@\S+").unwrap()];
+
+        assert_eq!(detect_page(&page, &rules).len(), 1);
+    }
+
+    #[test]
+    fn a_match_on_the_first_word_maps_to_that_word_box() {
+        let page = page(&["taro@example.com wrote"]);
+        let rules = vec![RegexRule::new("email", r"\S+@\S+").unwrap()];
+
+        let findings = detect_page(&page, &rules);
+
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rect, page.lines[0].words[0].rect);
+    }
+
+    #[test]
+    fn a_match_maps_only_to_its_own_character_boxes_in_unspaced_text() {
+        // CJK OCR returns one box per character with no space between them.
+        let boxed = |text: &str, x: f32| Span {
+            text: text.to_string(),
+            rect: Rect { x, y: 10.0, width: 20.0, height: 20.0 },
+        };
+        let page = PageOcr {
+            width: 1000,
+            height: 100,
+            lines: vec![OcrLine {
+                text: "犬芝".to_string(),
+                words: vec![boxed("犬", 0.0), boxed("芝", 22.0)],
+            }],
+        };
+
+        let first = detect_page(&page, &[RegexRule::new("x", "犬").unwrap()]);
+        let second = detect_page(&page, &[RegexRule::new("x", "芝").unwrap()]);
+
+        assert_eq!(first[0].rect, page.lines[0].words[0].rect);
+        assert_eq!(second[0].rect, page.lines[0].words[1].rect);
+    }
+
+    #[test]
+    fn the_same_text_at_different_heights_is_not_a_repeated_line() {
+        let at = |y: f32| Rect { x: 100.0, y, width: 300.0, height: 20.0 };
+        let pages = vec![
+            one_line_page("Note", at(50.0)),
+            one_line_page("Note", at(950.0)),
+        ];
+
+        let findings = detect_repeated_lines(&pages);
+
+        assert!(findings.iter().all(|page| page.is_empty()), "{findings:?}");
+    }
+
+    #[test]
+    fn a_line_on_fewer_than_half_of_the_pages_is_not_repeated() {
+        let footer = Rect { x: 100.0, y: 950.0, width: 300.0, height: 20.0 };
+        let mut pages = vec![
+            one_line_page("Draft", footer),
+            one_line_page("Draft", footer),
+        ];
+        for text in ["one", "two", "three", "four"] {
+            pages.push(one_line_page(text, footer));
+        }
+
+        let findings = detect_repeated_lines(&pages);
+
+        assert!(findings.iter().all(|page| page.is_empty()), "{findings:?}");
+    }
+
+    #[test]
+    fn a_tall_repeated_line_is_placed_by_its_centre() {
+        // Top edge in the top fifth / bottom edge in the bottom fifth, but the
+        // centre of each box lies in the middle band.
+        let tall_top = Rect { x: 100.0, y: 110.0, width: 300.0, height: 200.0 };
+        let tall_bottom = Rect { x: 500.0, y: 600.0, width: 300.0, height: 300.0 };
+        let make = || PageOcr {
+            width: 1000,
+            height: 1000,
+            lines: vec![
+                one_line_page("Upper", tall_top).lines.remove(0),
+                one_line_page("Lower", tall_bottom).lines.remove(0),
+            ],
+        };
+
+        let findings = detect_repeated_lines(&[make(), make()]);
+
+        for page in &findings {
+            assert_eq!(page.len(), 2, "{page:?}");
+            assert!(page.iter().all(|f| f.category == "repeated-text"), "{page:?}");
+        }
     }
 }

@@ -5,6 +5,7 @@ use menreiki_core::Finding;
 use menreiki_detect::RegexRule;
 
 use crate::layout::{page_findings_path, page_ocr_path, FINDINGS_DIR};
+use crate::manifest::strip_ws;
 use crate::ocr::{load_ocr_pages, LoadOcrError};
 
 #[derive(Debug, thiserror::Error)]
@@ -55,10 +56,6 @@ pub fn detect_pages(project_dir: &Path, rules: &[RegexRule]) -> Result<u16, Dete
             .map_err(DetectPagesError::Write)?;
     }
     Ok(ocr_pages.len() as u16)
-}
-
-fn strip_ws(text: &str) -> String {
-    text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
 /// Reviewer-asserted candidates ("ここを検出") already stored for a page.

@@ -10,7 +10,7 @@ Menreiki does not collect, store, or transmit any personal data. Ever.
   auditing run entirely on your machine. Your documents and everything
   derived from them (page images, OCR text, review decisions) stay in
   project folders on your device, under your control.
-- **Optional local AI assistance** connects only to an OpenAI-compatible
+- **Local AI assistance** is optional and connects only to an OpenAI-compatible
   endpoint on `localhost` that you configure yourself. Connections to any
   non-localhost address are rejected by construction. No document content
   leaves your machine through this feature.

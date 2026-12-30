@@ -25,7 +25,7 @@ pub struct ReviewDecisions {
 /// by `owner` keeps its base alignment everywhere except this one box.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AlignOverride {
-    /// Owning rule, e.g. "ent-<id>", "dec-<category|::|text>", "txt-<text>".
+    /// Owning rule, e.g. `ent-<id>`, `dec-<category|::|text>`, `txt-<text>`.
     pub owner: String,
     /// 0-based page of the occurrence.
     pub page: u16,
