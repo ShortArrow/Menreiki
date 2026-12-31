@@ -154,3 +154,24 @@ rules:
     assert!(region.iter().all(|p| *p != RED));
     assert!(region.iter().any(|p| p.0[0] < 128));
 }
+
+/// The desktop's `list_applied_edits` reads `page` and subtracts 1 to get
+/// the page index, so the plan numbers pages from 1.
+#[test]
+fn the_plan_numbers_pages_from_one_for_the_desktop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_fixture(&tmp);
+    let policy = parse_policy("rules: []\n").unwrap();
+
+    apply(&project_dir, &policy, Path::new("unused-font")).unwrap();
+
+    let plan: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(plan_path(&project_dir)).unwrap()).unwrap();
+    let pages: Vec<u64> = plan
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|page| page["page"].as_u64().unwrap())
+        .collect();
+    assert_eq!(pages, vec![1, 2]);
+}
