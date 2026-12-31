@@ -174,3 +174,29 @@ fn a_region_that_is_not_a_number_stops_apply_before_anything_is_written() {
     assert_eq!(saved(&plan_path(&project_dir)), plan);
     assert_eq!(saved(&page_render_path(&project_dir, 0)), render);
 }
+
+#[test]
+fn a_region_is_judged_against_the_page_images_not_the_ocr_size() {
+    // Rendering the pages again at another dpi leaves the OCR result as it was.
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_fixture(&tmp);
+    let footer = |y: u32| {
+        parse_policy(&format!(
+            "rules:\n  - match: {{ region: {{ x: 0, y: {y}, width: 50, height: 10 }} }}\n    action: {{ type: mask }}\n",
+        ))
+        .unwrap()
+    };
+    let font = Path::new("unused-font");
+
+    for index in 0..2 {
+        fs::write(page_image_path(&project_dir, index), red_png(50, 50)).unwrap();
+    }
+    apply(&project_dir, &footer(80), font).expect_err("the images end at 50");
+    assert!(!plan_path(&project_dir).exists());
+
+    for index in 0..2 {
+        fs::write(page_image_path(&project_dir, index), red_png(200, 200)).unwrap();
+    }
+    apply(&project_dir, &footer(150), font).unwrap();
+    assert_eq!(pixel(&page_render_path(&project_dir, 0), 10, 155), BLACK);
+}

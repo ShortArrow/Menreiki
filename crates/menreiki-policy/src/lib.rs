@@ -38,7 +38,7 @@ impl Policy {
 /// One policy rule: what to match and what to do to every match.
 #[derive(Debug, Deserialize)]
 pub struct Rule {
-    /// Optional label shown with the rule number in errors for a position or size that is not a number; does not affect planning.
+    /// Optional label shown with the rule number in errors; it does not affect planning.
     #[serde(default)]
     pub name: Option<String>,
     /// What the rule applies to.
@@ -116,7 +116,7 @@ pub enum PlanError {
     /// A rule that processes an area encounters a NaN position or size and is refused, since skipping it leaves the area unhidden.
     #[error("{rule}: position or size is not a number (x {}, y {}, width {}, height {})", .rect.x, .rect.y, .rect.width, .rect.height)]
     NotANumber { rule: String, rect: Rect },
-    /// A rule's region has a width or height of zero or less, so it cannot hide anything.
+    /// EmptyRegion means a rule's region has zero or negative width or height.
     #[error("{rule}: region width and height must be greater than 0 (x {}, y {}, width {}, height {})", .rect.x, .rect.y, .rect.width, .rect.height)]
     EmptyRegion { rule: String, rect: Rect },
     /// A rule's region covers no pixels on any page it applies to, so it would hide nothing.
@@ -129,8 +129,7 @@ pub enum PlanError {
 /// `findings_pages` must be indexed by 0-based page like `ocr_pages`; page
 /// numbers inside the policy are 1-based, matching what the user sees.
 /// Returns an error if a region rule other than keep has an unknown page scope keyword, or if a rule other than keep has or matches an area with a NaN position or size, even if its page scope matches no pages.
-/// Also returns an error for any rule other than `keep` whose region has a width or height of zero
-/// or less or covers no part of any page it applies to; rules naming only pages the document lacks are accepted.
+/// Also returns an error when a non-keep rule's region has zero or negative width or height.
 pub fn plan_page_edits(
     policy: &Policy,
     ocr_pages: &[PageOcr],
@@ -211,25 +210,48 @@ pub fn plan_page_edits(
                 });
             }
             let scope = rule.r#match.pages.clone();
-            let mut applies_to = Vec::new();
-            for (page_index, page) in ocr_pages.iter().enumerate() {
+            for page_index in 0..plans.len() {
                 if scope_contains(&scope, page_index as u16 + 1)? {
                     plans[page_index].push(PageEdit {
                         rect: bounded,
                         style: style.clone(),
                     });
-                    applies_to.push(page);
                 }
-            }
-            if !applies_to.is_empty() && !applies_to.iter().any(|page| covers_part_of(&bounded, page)) {
-                return Err(PlanError::OffEveryPage {
-                    rule: rule_label(rule_index, rule),
-                    rect: *region,
-                });
             }
         }
     }
     Ok(plans.into_iter().map(suppress_covered_edits).collect())
+}
+
+/// Returns an error for the first non-keep rule whose region covers no pixel of any page it applies to.
+/// page_sizes gives each page image's pixel width and height in page order.
+/// A rule naming only pages absent from page_sizes is accepted.
+pub fn check_regions_reach_a_page(
+    policy: &Policy,
+    page_sizes: &[(u32, u32)],
+) -> Result<(), PlanError> {
+    for (rule_index, rule) in policy.rules.iter().enumerate() {
+        let Some(region) = &rule.r#match.region else {
+            continue;
+        };
+        if matches!(rule.action, Action::Keep) {
+            continue;
+        }
+        let mut applies_to = Vec::new();
+        for (page_index, size) in page_sizes.iter().enumerate() {
+            if scope_contains(&rule.r#match.pages, page_index as u16 + 1)? {
+                applies_to.push(*size);
+            }
+        }
+        let reached = |size| bounded_rect(region).is_some_and(|rect| covers_part_of(&rect, size));
+        if !applies_to.is_empty() && !applies_to.into_iter().any(reached) {
+            return Err(PlanError::OffEveryPage {
+                rule: rule_label(rule_index, rule),
+                rect: *region,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn rule_label(index: usize, rule: &Rule) -> String {
@@ -252,12 +274,12 @@ fn covers_whole_page(rect: &Rect, page: &PageOcr) -> bool {
         && rect.height >= page.height as f32 * 0.85
 }
 
-/// Returns whether `rect`, rounded outward to whole pixels as the renderer does, covers at least one pixel of `page`.
-fn covers_part_of(rect: &Rect, page: &PageOcr) -> bool {
+/// Returns whether the outward-rounded rect covers at least one pixel of an image of that size.
+fn covers_part_of(rect: &Rect, (width, height): (u32, u32)) -> bool {
     let on = |start: f32, size: f32, limit: u32| {
         start.max(0.0).floor() < (start + size).ceil().min(limit as f32)
     };
-    on(rect.x, rect.width, page.width) && on(rect.y, rect.height, page.height)
+    on(rect.x, rect.width, width) && on(rect.y, rect.height, height)
 }
 
 /// Nested matches (犬芝重工業株式会社 and 芝重工業) are reduced to one kept edit to avoid mixed glyph sizes inside a single box.
@@ -1101,7 +1123,7 @@ rules:
     #[test]
     fn a_region_without_a_positive_size_is_refused_by_name() {
         for region in [
-            "{ x: 10, y: 10, width: 0, height: 20 }",
+            "{ x: 10.5, y: 10, width: 0, height: 20 }",
             "{ x: 10, y: 10, width: 20, height: -5 }",
         ] {
             let policy = parse_policy(&format!(
@@ -1130,7 +1152,7 @@ rules:
             ))
             .unwrap();
 
-            let error = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]])
+            let error = check_regions_reach_a_page(&policy, &[(1000, 1000)])
                 .expect_err(region)
                 .to_string();
 
@@ -1140,21 +1162,16 @@ rules:
 
     #[test]
     fn a_region_is_checked_only_against_the_pages_it_applies_to() {
-        let mut short = page_with_text("one");
-        short.height = 500;
-        let pages = [page_with_text("one"), short];
-        let plan = |scope: &str| {
+        let check = |scope: &str| {
             let policy = parse_policy(&format!(
                 "rules:\n  - match: {{ region: {{ x: 0, y: 900, width: 1000, height: 100 }}, pages: {scope} }}\n    action: {{ type: mask }}\n",
             ))
             .unwrap();
-            plan_page_edits(&policy, &pages, &[vec![], vec![]])
+            check_regions_reach_a_page(&policy, &[(1000, 1000), (1000, 500)])
         };
 
-        // The footer of the tall page is still masked when the short one has none there.
-        assert_eq!(plan("all").unwrap()[0].len(), 1);
-        assert!(plan("[2]").is_err());
-        // Page 9 does not exist, so nothing asked for is left readable.
-        assert!(plan("[9]").unwrap().iter().all(Vec::is_empty));
+        assert!(check("all").is_ok(), "the tall page has this footer");
+        assert!(check("[2]").is_err(), "the short page does not");
+        assert!(check("[9]").is_ok(), "there is no such page");
     }
 }

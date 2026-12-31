@@ -2,8 +2,8 @@ use std::fs;
 use std::path::Path;
 
 use menreiki_core::{EditStyle, Finding, PageEdit};
-use menreiki_policy::{plan_page_edits, PlanError, Policy};
-use menreiki_render::{apply_edits, load_font, EditError, FontVec};
+use menreiki_policy::{check_regions_reach_a_page, plan_page_edits, PlanError, Policy};
+use menreiki_render::{apply_edits, load_font, page_image_size, EditError, FontVec};
 use serde::Serialize;
 
 use crate::detect::{load_findings, LoadFindingsError};
@@ -44,6 +44,7 @@ struct PlanPage<'a> {
 /// to `renders/`. Every page is rendered, edited or not. `renders/` is
 /// emptied before the plan is written, so a run that stops part-way leaves
 /// fewer renders than pages, never pages from an earlier run under a new plan.
+/// Refuses a rule that cannot be applied to its area before writing anything.
 pub fn apply(
     project_dir: &Path,
     policy: &Policy,
@@ -52,6 +53,9 @@ pub fn apply(
     let ocr_pages = load_ocr_pages(project_dir)?;
     let findings_by_page = findings_by_page(project_dir, ocr_pages.len())?;
     let plans = plan_page_edits(policy, &ocr_pages, &findings_by_page)?;
+    if policy.unaudited_region_rule_count() > 0 {
+        check_regions_reach_a_page(policy, &page_image_sizes(project_dir, plans.len())?)?;
+    }
 
     let renders_dir = project_dir.join(RENDERS_DIR);
     if renders_dir.exists() {
@@ -85,6 +89,19 @@ pub fn apply(
         page_count: plans.len() as u16,
         edit_count: plans.iter().map(Vec::len).sum(),
     })
+}
+
+fn page_image_sizes(
+    project_dir: &Path,
+    page_count: usize,
+) -> Result<Vec<(u32, u32)>, ApplyError> {
+    (0..page_count)
+        .map(|page_index| {
+            let png = fs::read(page_image_path(project_dir, page_index as u16))
+                .map_err(ApplyError::ReadPage)?;
+            Ok(page_image_size(&png)?)
+        })
+        .collect()
 }
 
 fn findings_by_page(
