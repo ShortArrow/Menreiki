@@ -38,7 +38,7 @@ impl Policy {
 /// One policy rule: what to match and what to do to every match.
 #[derive(Debug, Deserialize)]
 pub struct Rule {
-    /// Optional label shown with the rule number when a rule cannot be applied; does not affect planning.
+    /// Optional label shown with the rule number in errors for a position or size that is not a number; does not affect planning.
     #[serde(default)]
     pub name: Option<String>,
     /// What the rule applies to.
@@ -122,7 +122,7 @@ pub enum PlanError {
 ///
 /// `findings_pages` must be indexed by 0-based page like `ocr_pages`; page
 /// numbers inside the policy are 1-based, matching what the user sees.
-/// Returns an error when a page scope keyword is unknown, or when a rule other than keep has or matches an area with a NaN position or size even if its page scope matches no page.
+/// Returns an error if a region rule other than keep has an unknown page scope keyword, or if a rule other than keep has or matches an area with a NaN position or size, even if its page scope matches no pages.
 pub fn plan_page_edits(
     policy: &Policy,
     ocr_pages: &[PageOcr],
@@ -1054,5 +1054,17 @@ rules:
         assert_eq!(plan.len(), 2, "{plan:?}");
         assert_eq!(plan[0].style, EditStyle::Mask);
         assert_eq!(plan[0].rect, Rect { x: 100.0, y: 0.0, width: 0.5, height: 20.0 });
+    }
+
+    #[test]
+    fn a_keep_rule_with_a_non_number_region_is_not_refused() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: .nan, y: 0, width: 200, height: 20 } }\n    action: { type: keep }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert!(plan.is_empty(), "{plan:?}");
     }
 }
