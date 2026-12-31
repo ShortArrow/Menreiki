@@ -191,8 +191,12 @@ fn a_region_is_judged_against_the_page_images_not_the_ocr_size() {
     for index in 0..2 {
         fs::write(page_image_path(&project_dir, index), red_png(50, 50)).unwrap();
     }
+    let earlier_render = page_render_path(&project_dir, 0);
+    fs::create_dir_all(earlier_render.parent().unwrap()).unwrap();
+    fs::write(&earlier_render, b"earlier run").unwrap();
     apply(&project_dir, &footer(80), font).expect_err("the images end at 50");
     assert!(!plan_path(&project_dir).exists());
+    assert_eq!(fs::read(&earlier_render).unwrap(), b"earlier run");
 
     for index in 0..2 {
         fs::write(page_image_path(&project_dir, index), red_png(200, 200)).unwrap();
