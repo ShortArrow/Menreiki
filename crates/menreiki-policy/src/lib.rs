@@ -51,7 +51,8 @@ pub struct Rule {
 /// a finding category, a verbatim text, and/or a fixed page region.
 #[derive(Debug, Default, Deserialize)]
 pub struct Match {
-    /// Matches every finding of this category.
+    /// Matches every finding of this category, except unlocated ones, whose
+    /// whole-page rect is a placeholder no policy edits.
     #[serde(default)]
     pub category: Option<String>,
     /// Matches this text in the row-merged OCR, and findings whose text equals it ignoring whitespace
@@ -143,7 +144,10 @@ pub fn plan_page_edits(
                 if page_index >= plans.len() {
                     break;
                 }
-                for finding in findings.iter().filter(|f| &f.category == category) {
+                for finding in findings
+                    .iter()
+                    .filter(|f| &f.category == category && !f.unlocated)
+                {
                     plans[page_index].push(PageEdit {
                         rect: finding.rect,
                         style: style.clone(),
@@ -518,6 +522,36 @@ rules:
             note: None,
             unlocated: true,
             line_break: None,
+        }]];
+
+        let plans = plan_page_edits(&policy, &ocr, &findings).unwrap();
+
+        assert!(
+            plans[0].is_empty(),
+            "whole-page rect became an edit: {:?}",
+            plans[0]
+        );
+    }
+
+    #[test]
+    fn a_category_rule_never_blacks_the_page_for_an_unlocated_finding() {
+        let policy = parse_policy(
+            "rules:\n  - match: { category: other }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+        let ocr = vec![page_with_text("無関係な本文")];
+        let findings = vec![vec![Finding {
+            category: "other".to_string(),
+            text: "図中の機密語".to_string(),
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1000.0,
+                height: 1000.0,
+            },
+            detector: "vlm".to_string(),
+            note: None,
+            unlocated: true,
         }]];
 
         let plans = plan_page_edits(&policy, &ocr, &findings).unwrap();
