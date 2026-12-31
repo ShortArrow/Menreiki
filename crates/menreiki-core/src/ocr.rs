@@ -85,7 +85,11 @@ pub fn merge_row_fragments(page: &PageOcr) -> PageOcr {
         let root = find_root(&mut parent, i);
         runs.entry(root).or_default().push(i);
     }
-    for members in runs.into_values() {
+    // Runs in page order of their first fragment, so the output order does
+    // not depend on the map's iteration order.
+    let mut runs: Vec<Vec<usize>> = runs.into_values().collect();
+    runs.sort_by_key(|members| members[0]);
+    for members in runs {
         if members.len() == 1 {
             lines.push(frags[members[0]].1.clone());
             continue;
@@ -363,6 +367,36 @@ mod tests {
                     height: 20.0,
                 },
             }],
+        }
+    }
+
+    #[test]
+    fn merged_runs_come_out_in_the_same_order_every_time() {
+        // Line-joining matching reads lines in order, so the order of runs
+        // must not change from one call to the next.
+        let page = PageOcr {
+            width: 1000,
+            height: 1000,
+            lines: (0..6)
+                .flat_map(|row| {
+                    let y = 10.0 + row as f32 * 60.0;
+                    vec![char_line("犬", 10.0, y), char_line("芝", 32.0, y)]
+                })
+                .collect(),
+        };
+
+        let first: Vec<f32> = merge_row_fragments(&page)
+            .lines
+            .iter()
+            .map(|line| line.words[0].rect.y)
+            .collect();
+        for _ in 0..50 {
+            let again: Vec<f32> = merge_row_fragments(&page)
+                .lines
+                .iter()
+                .map(|line| line.words[0].rect.y)
+                .collect();
+            assert_eq!(again, first);
         }
     }
 

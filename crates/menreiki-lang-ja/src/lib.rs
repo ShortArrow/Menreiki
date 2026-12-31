@@ -122,6 +122,9 @@ pub fn builtin_rules() -> Vec<RegexRule> {
 ///   scattering spaces)
 /// - hiragana/katakana homoglyphs (ベ read as べ)
 /// - dash-like character confusions (- read as ー)
+///
+/// It also matches across a line break into the next line of the same
+/// column (see `menreiki_detect::detect_page`).
 pub fn literal_rule(category: &str, text: &str) -> RegexRule {
     let pattern = text
         .chars()
@@ -129,7 +132,9 @@ pub fn literal_rule(category: &str, text: &str) -> RegexRule {
         .map(confusable_class)
         .collect::<Vec<_>>()
         .join(r"\s*");
-    RegexRule::new(category, &pattern).expect("escaped literal is a valid pattern")
+    RegexRule::new(category, &pattern)
+        .expect("escaped literal is a valid pattern")
+        .joining_lines()
 }
 
 /// A user-dictionary rule: matches `text` with the same OCR tolerance as

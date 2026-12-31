@@ -52,6 +52,7 @@ pub fn add_manual_finding(
         detector: "manual".to_string(),
         note: Some(MANUAL_NOTE.to_string()),
         unlocated: false,
+        line_break: None,
     });
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(ManualFindingError::Write)?;

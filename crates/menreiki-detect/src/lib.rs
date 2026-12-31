@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use menreiki_core::{Finding, PageOcr, Rect, Span};
+use menreiki_core::{Finding, LineBreakPart, OcrLine, PageOcr, Rect, Span};
 use regex::Regex;
 
 /// A post-match check a rule can carry: given the matched text and the
@@ -29,6 +29,7 @@ pub struct RegexRule {
     detector: String,
     pattern: Regex,
     post_filter: Option<PostFilter>,
+    joins_lines: bool,
 }
 
 impl RegexRule {
@@ -40,12 +41,19 @@ impl RegexRule {
             detector: "regex".to_string(),
             pattern: Regex::new(pattern)?,
             post_filter: None,
+            joins_lines: false,
         })
     }
 
     /// Overrides the detector attribution (e.g. "dictionary").
     pub fn with_detector(mut self, detector: &str) -> Self {
         self.detector = detector.to_string();
+        self
+    }
+
+    /// Lets the rule also match across a line break (see [`detect_page`]).
+    pub fn joining_lines(mut self) -> Self {
+        self.joins_lines = true;
         self
     }
 
@@ -172,8 +180,9 @@ pub fn detect_page(page: &PageOcr, rules: &[RegexRule]) -> Vec<Finding> {
                 // Drop rects that can only be word-mapping artifacts: a span
                 // covering most of the page, or a box far wider than its text
                 // needs (a thin band stretched along an arrow in a diagram).
+                let line_height = line_rect.map_or(rect.height, |line| line.height);
                 if covers_most_of_page(&rect, page)
-                    || rect_too_wide_for_text(&rect, reported.as_str())
+                    || rect_too_wide_for_text(&rect, reported.as_str(), line_height)
                 {
                     continue;
                 }
@@ -184,11 +193,134 @@ pub fn detect_page(page: &PageOcr, rules: &[RegexRule]) -> Vec<Finding> {
                     detector: rule.detector.clone(),
                     note: None,
                     unlocated: false,
+                    line_break: None,
                 });
             }
         }
     }
+    for pair in page.lines.windows(2) {
+        findings.extend(detect_across_break(page, &pair[0], &pair[1], rules));
+    }
     findings
+}
+
+/// Matches of line-joining rules that start in `first` and end in `second`,
+/// one finding per line, each carrying the whole matched text. Nothing is
+/// returned unless `second` continues `first` (see [`continues_below`]).
+fn detect_across_break(
+    page: &PageOcr,
+    first: &OcrLine,
+    second: &OcrLine,
+    rules: &[RegexRule],
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let (Some(above), Some(below)) = (line_box(first), line_box(second)) else {
+        return findings;
+    };
+    if !continues_below(&above, &below) {
+        return findings;
+    }
+    let first_words = locate_words(&first.text, &first.words);
+    let second_words = locate_words(&second.text, &second.words);
+    let mut seen = HashSet::new();
+    for rule in rules.iter().filter(|rule| rule.joins_lines) {
+        for kept in joined_heads(&first.text, &second.text) {
+            let joined = format!("{}{}", &first.text[..kept], second.text);
+            for found in rule.pattern.captures_iter(&joined) {
+                let Some(reported) = found.name("keep").or_else(|| found.get(0)) else {
+                    continue;
+                };
+                if reported.start() >= kept || reported.end() <= kept {
+                    continue;
+                }
+                if let Some(post_filter) = rule.post_filter {
+                    let following = joined[reported.end()..].chars().next();
+                    if !post_filter(reported.as_str(), following) {
+                        continue;
+                    }
+                }
+                let key = (
+                    rule.category.clone(),
+                    rule.detector.clone(),
+                    reported.start(),
+                    reported.end() - kept,
+                );
+                if !seen.insert(key) {
+                    continue;
+                }
+                let parts = [
+                    (reported.start()..first.text.len(), &first_words, above, LineBreakPart::Head),
+                    (0..reported.end() - kept, &second_words, below, LineBreakPart::Tail),
+                ];
+                let texts = [&first.text, &second.text];
+                let pair_start = findings.len();
+                for ((range, words, line_rect, side), text) in parts.into_iter().zip(texts) {
+                    let part = &text[range.clone()];
+                    let mut rect = rect_for_range(range, words).unwrap_or(line_rect);
+                    // A part too wide for its text is masked by its whole line
+                    // instead of dropped: dropping it would leave half the
+                    // term readable, and the audit would not see that half.
+                    if rect_too_wide_for_text(&rect, part, line_rect.height) {
+                        rect = line_rect;
+                    }
+                    if covers_most_of_page(&rect, page) {
+                        continue;
+                    }
+                    findings.push(Finding {
+                        category: rule.category.clone(),
+                        text: reported.as_str().to_string(),
+                        rect,
+                        detector: rule.detector.clone(),
+                        note: None,
+                        unlocated: false,
+                        line_break: Some(side),
+                    });
+                }
+                // A part left alone (its partner was dropped) is reported as a
+                // match of its own.
+                if findings.len() - pair_start == 1 {
+                    findings[pair_start].line_break = None;
+                }
+            }
+        }
+    }
+    findings
+}
+
+/// How much of `first` to keep before appending `second`: all of it, and,
+/// when `first` ends in one dash-like character between a Latin letter or
+/// digit and a `second` that starts with one, also all but that dash.
+fn joined_heads(first: &str, second: &str) -> Vec<usize> {
+    let mut heads = vec![first.len()];
+    let mut tail = first.char_indices().rev();
+    let starts_alphanumeric = second.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+    if let (Some((dash_at, dash)), Some((_, before))) = (tail.next(), tail.next()) {
+        if is_dash_like(dash) && before.is_ascii_alphanumeric() && starts_alphanumeric {
+            heads.push(dash_at);
+        }
+    }
+    heads
+}
+
+fn is_dash_like(character: char) -> bool {
+    matches!(character, '-' | '\u{2010}' | '\u{2011}' | '\u{2013}' | '\u{2014}' | '\u{2212}' | '\u{30FC}')
+}
+
+/// The union of a line's word boxes, or `None` for a line without any.
+fn line_box(line: &OcrLine) -> Option<Rect> {
+    union_rects(line.words.iter().map(|word| word.rect))
+}
+
+/// Whether `below` reads as the next line of the same paragraph and column
+/// as `above`: its top at least half `above`'s height lower, a gap of at most
+/// the taller line's height, and a horizontal overlap of at least half the
+/// narrower line's width.
+fn continues_below(above: &Rect, below: &Rect) -> bool {
+    let lower = below.y - above.y >= above.height / 2.0;
+    let close = below.y - (above.y + above.height) <= above.height.max(below.height);
+    let overlap = (above.x + above.width).min(below.x + below.width) - above.x.max(below.x);
+    let same_column = overlap >= above.width.min(below.width) / 2.0;
+    lower && close && same_column
 }
 
 /// Whether `rect` covers so much of the page that it can only be a mis-mapped
@@ -204,9 +336,13 @@ fn covers_most_of_page(rect: &Rect, page: &PageOcr) -> bool {
 /// many times wider is a word-mapping artifact — a box's text unioned with a
 /// distant word along a diagram connector. Long findings (URLs) scale their
 /// width with their length, so they are unaffected.
-fn rect_too_wide_for_text(rect: &Rect, text: &str) -> bool {
+///
+/// `line_height` is the height of the line the text sits on: a run of flat
+/// glyphs (一, ー) has boxes only a few pixels high, so its own height would
+/// make an ordinary width look stretched.
+fn rect_too_wide_for_text(rect: &Rect, text: &str, line_height: f32) -> bool {
     let chars = text.chars().filter(|c| !c.is_whitespace()).count() as f32;
-    chars > 0.0 && rect.height > 0.0 && rect.width > chars * rect.height * 6.0
+    chars > 0.0 && line_height > 0.0 && rect.width > chars * line_height * 6.0
 }
 
 /// Whether `text` is page-numbering boilerplate (only digits and separators,
@@ -284,6 +420,7 @@ pub fn detect_repeated_lines(pages: &[PageOcr]) -> Vec<Vec<Finding>> {
                 detector: "layout".to_string(),
                 note: None,
                 unlocated: false,
+                line_break: None,
             });
         }
     }

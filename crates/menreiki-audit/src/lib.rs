@@ -4,7 +4,7 @@
 //! appear. A Pass verdict means the configured checks found nothing — it is
 //! a statement about the checks, never a guarantee of absolute safety.
 
-use menreiki_core::{PageOcr, Rect};
+use menreiki_core::{LineBreakPart, PageOcr, Rect};
 use menreiki_detect::detect_page;
 use menreiki_lang_ja::literal_rule;
 use serde::Serialize;
@@ -28,6 +28,10 @@ pub struct Residual {
     pub text: String,
     /// Where the match was found, in that page image's pixels.
     pub rect: Rect,
+    /// For a term split across a line break, which line's part this is.
+    /// Omitted from JSON for a match within one line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_break: Option<LineBreakPart>,
 }
 
 /// Result of [`audit_pages`] over a set of transformed pages.
@@ -55,6 +59,7 @@ pub fn audit_pages(pages: &[PageOcr], deny_terms: &[String]) -> AuditReport {
                     term: term.clone(),
                     text: finding.text,
                     rect: finding.rect,
+                    line_break: finding.line_break,
                 });
             }
         }
@@ -122,5 +127,32 @@ mod tests {
         assert!(report.residuals.is_empty());
         assert_eq!(report.checked_terms, 1);
         assert_eq!(report.page_count, 1);
+    }
+
+    #[test]
+    fn a_deny_term_split_across_a_line_break_is_a_residual() {
+        let line = |text: &str, y: f32| OcrLine {
+            text: text.to_string(),
+            words: vec![Span {
+                text: text.to_string(),
+                rect: Rect {
+                    x: 10.0,
+                    y,
+                    width: 200.0,
+                    height: 20.0,
+                },
+            }],
+        };
+        let page = PageOcr {
+            width: 1000,
+            height: 1000,
+            lines: vec![line("納入元はガンマ電子", 10.0), line("工業とする", 40.0)],
+        };
+
+        let report = audit_pages(&[page], &["ガンマ電子工業".to_string()]);
+
+        assert_eq!(report.verdict, Verdict::Fail);
+        assert_eq!(report.residuals.len(), 2);
+        assert!(report.residuals.iter().all(|residual| residual.line_break.is_some()));
     }
 }

@@ -33,10 +33,10 @@ pub enum LlmDetectError {
 /// that therefore matches nothing on the page) is dropped rather than
 /// shown without a location.
 ///
-/// Findings that already exist with the same category, text, and place are
-/// kept rather than duplicated, so re-running is safe. The same text at
-/// another place on the page is a separate finding, because a category rule
-/// edits each finding's place.
+/// Findings with the same category, text ignoring whitespace, and place are
+/// kept rather than duplicated, so re-running is safe. A new finding whose
+/// text differs from the page only in whitespace is stored as the model wrote
+/// it.
 pub fn llm_detect_pages(
     project_dir: &Path,
     detector: &dyn CandidateDetector,
@@ -127,23 +127,32 @@ fn merge_candidates(
                     detector: detector_name.to_string(),
                     note,
                     unlocated: true,
+                    line_break: None,
                 });
             }
             continue;
         }
 
         for hit in hits {
+            // A term found across a line break lost the space at the break;
+            // keep the term as the model wrote it.
+            let text = if crate::manifest::strip_ws(&hit.text) == crate::manifest::strip_ws(&candidate.text) {
+                candidate.text.clone()
+            } else {
+                hit.text.clone()
+            };
             let duplicate = findings
                 .iter()
                 .any(|known| {
                     known.category == hit.category
-                        && known.text == hit.text
+                        && crate::manifest::strip_ws(&known.text) == crate::manifest::strip_ws(&text)
                         && known.rect == hit.rect
                 });
             if duplicate {
                 continue;
             }
             findings.push(Finding {
+                text,
                 detector: detector_name.to_string(),
                 note: note.clone(),
                 unlocated: false,
