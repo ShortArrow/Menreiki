@@ -885,7 +885,7 @@ rules:
     #[test]
     fn a_region_with_a_non_number_coordinate_does_not_stop_the_plan() {
         let policy = parse_policy(
-            "rules:\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: .nan, y: 0, width: 50, height: 20 } }\n    action: { type: mask }\n",
+            "rules:\n  - match: { region: { x: .nan, y: 0, width: 200, height: 20 } }\n    action: { type: mask }\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: replace, value: A社 }\n",
         )
         .unwrap();
 
