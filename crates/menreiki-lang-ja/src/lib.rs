@@ -3,9 +3,9 @@
 //! Holds everything language-specific that `menreiki-detect` deliberately
 //! does not know: company legal forms, department/person/place suffixes,
 //! Japanese phone and postal formats, and the OCR-confusable folding
-//! (hiragana/katakana homoglyphs, dash variants, letter spacing) used when
-//! matching a user-supplied string. A future `menreiki-lang-en` can plug
-//! into the same engine without touching it.
+//! (hiragana/katakana homoglyphs, small/large kana, dash variants, letter
+//! spacing) used when matching a user-supplied string. A future
+//! `menreiki-lang-en` can plug into the same engine without touching it.
 
 pub mod pack;
 
@@ -240,7 +240,7 @@ const SMALL_AND_LARGE_KATAKANA: [(char, char); 12] = [
     ('ヶ', 'ケ'),
 ];
 
-/// Returns the other kana that count as `character`: its counterpart in the other script, its other size, and both; empty for a non-kana character.
+/// Returns the other kana that count as `character`: its counterpart in the other script, its other size, and both; empty for a character outside full-width hiragana ぁ to ゖ and katakana ァ to ヶ, including half-width kana.
 fn kana_lookalikes(character: char) -> Vec<char> {
     let katakana = match character {
         'ぁ'..='ゖ' => shift(character, 0x60),
@@ -648,7 +648,7 @@ mod tests {
         assert_eq!(findings[0].text, "株式会社ベータ電機");
     }
 
-    /// Every small kana with its large form, in both scripts.
+    /// The twelve small kana the matcher folds, with their large forms, in both scripts.
     const SMALL_AND_LARGE_KANA: [(char, char); 24] = [
         ('ァ', 'ア'), ('ィ', 'イ'), ('ゥ', 'ウ'), ('ェ', 'エ'), ('ォ', 'オ'), ('ッ', 'ツ'),
         ('ャ', 'ヤ'), ('ュ', 'ユ'), ('ョ', 'ヨ'), ('ヮ', 'ワ'), ('ヵ', 'カ'), ('ヶ', 'ケ'),

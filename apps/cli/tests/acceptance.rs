@@ -59,19 +59,17 @@ fn ac01_both_spellings_of_a_company_become_one_alias_everywhere() {
     menreiki().arg("export").arg(&project).assert().success();
 
     // Then the exported PDF, read again from nothing, shows the alias in all
-    // fifteen places and the name in none
+    // fifteen places and no piece of either name
     let exported = fs::read(project.join("output").join("sanitized.pdf")).unwrap();
     let output = analyzed(tmp.path(), "output", &exported);
-    assert_eq!(
-        (times_read(&output, "開発会社A"), times_read(&output, "アルフ")),
-        (15, 0),
-        "(alias, original name)"
-    );
-    // and its bytes hold the name in neither encoding a PDF string can use
-    for name in ["アルファ", "アルフア"] {
-        let utf16: Vec<u8> = name.encode_utf16().flat_map(u16::to_be_bytes).collect();
-        for bytes in [name.as_bytes(), utf16.as_slice()] {
-            assert!(!exported.windows(bytes.len()).any(|window| window == bytes));
-        }
+    assert_eq!(times_read(&output, "開発会社A"), 15);
+    for piece in ["アル", "ルフ", "フア", "ファ", "株式"] {
+        assert_eq!(times_read(&output, piece), 0, "{piece} is still readable");
+    }
+    // and it carries no text and no metadata that could hold the name
+    let holds = |pdf: &[u8], key: &str| pdf.windows(key.len()).any(|part| part == key.as_bytes());
+    assert!(holds(&fs::read(tmp.path().join("spec.pdf")).unwrap(), "/Font"));
+    for key in ["/Font", "/Info", "/Metadata"] {
+        assert!(!holds(&exported, key), "{key} in the exported PDF");
     }
 }
