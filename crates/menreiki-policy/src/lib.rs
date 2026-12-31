@@ -991,4 +991,68 @@ rules:
 
         assert!(error.contains("rule 1"), "{error}");
     }
+
+    #[test]
+    fn a_finite_region_far_outside_the_page_is_bounded() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: -1.0e9, y: 0, width: 2.0e9, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert_eq!(plan[0].rect, Rect { x: -1.0e7, y: 0.0, width: 2.0e7, height: 20.0 });
+    }
+
+    #[test]
+    fn leftovers_of_equal_sized_edits_keep_the_rule_order() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 30, y: 0, width: 80, height: 20 } }\n    action: { type: remove }\n  - match: { region: { x: 25, y: 0, width: 80, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert_eq!(plan.len(), 3, "{plan:?}");
+        assert_eq!(plan[0].style, EditStyle::Erase);
+        assert_eq!(plan[1].style, EditStyle::Mask);
+    }
+
+    #[test]
+    fn a_dropped_edit_leaves_three_parts_when_it_sticks_out_on_three_sides() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 10, y: 2, width: 80, height: 98 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        let masked: Vec<Rect> = plan
+            .iter()
+            .filter(|edit| edit.style == EditStyle::Mask)
+            .map(|edit| edit.rect)
+            .collect();
+        assert_eq!(
+            masked,
+            vec![
+                Rect { x: 0.0, y: 0.0, width: 10.0, height: 20.0 },
+                Rect { x: 90.0, y: 0.0, width: 10.0, height: 20.0 },
+                Rect { x: 10.0, y: 0.0, width: 80.0, height: 2.0 },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_leftover_thinner_than_a_pixel_is_still_edited() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: 100, height: 30 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 0, y: 0, width: 100.5, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert_eq!(plan.len(), 2, "{plan:?}");
+        assert_eq!(plan[0].style, EditStyle::Mask);
+        assert_eq!(plan[0].rect, Rect { x: 100.0, y: 0.0, width: 0.5, height: 20.0 });
+    }
 }
