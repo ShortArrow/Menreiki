@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// A parsed policy document.
 #[derive(Debug, Deserialize)]
 pub struct Policy {
-    /// Rules, expanded in this order; [`plan_page_edits`] then drops edits mostly covered by a larger one.
+    /// Rules, expanded in this order; [`plan_page_edits`] then drops edits mostly covered by one at least as large and still masks or erases the part of each that the larger one leaves out.
     pub rules: Vec<Rule>,
 }
 
@@ -212,10 +212,13 @@ fn covers_whole_page(rect: &Rect, page: &PageOcr) -> bool {
         && rect.height >= page.height as f32 * 0.85
 }
 
-/// Drops edits whose rect is mostly covered by a larger edit on the same
+/// Drops edits whose rect is mostly covered by a kept edit at least as large on the same
 /// page. Nested matches (犬芝重工業株式会社 and 芝重工業) would otherwise both
 /// draw, the smaller one re-erasing part of the larger one's replacement and
-/// leaving mixed glyph sizes inside a single box.
+/// leaving mixed glyph sizes inside a single box. The part of a dropped edit
+/// outside the covering edit is still edited, so no text it was meant to hide
+/// stays readable: masked if the dropped edit masked, erased otherwise. Those
+/// leftovers come first, so the kept edits are drawn over them.
 fn suppress_covered_edits(edits: Vec<PageEdit>) -> Vec<PageEdit> {
     let area = |rect: &Rect| rect.width * rect.height;
     let overlap = |a: &Rect, b: &Rect| {
@@ -230,16 +233,57 @@ fn suppress_covered_edits(edits: Vec<PageEdit>) -> Vec<PageEdit> {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     let mut kept: Vec<PageEdit> = Vec::new();
+    let mut leftovers: Vec<PageEdit> = Vec::new();
     for edit in ordered {
         let own = area(&edit.rect).max(1.0);
-        let covered = kept
+        let cover = kept
             .iter()
-            .any(|previous| overlap(&previous.rect, &edit.rect) / own >= 0.7);
-        if !covered {
-            kept.push(edit);
+            .find(|previous| overlap(&previous.rect, &edit.rect) / own >= 0.7);
+        match cover {
+            None => kept.push(edit),
+            Some(cover) => {
+                let style = match edit.style {
+                    EditStyle::Mask => EditStyle::Mask,
+                    _ => EditStyle::Erase,
+                };
+                leftovers.extend(
+                    rect_outside(&edit.rect, &cover.rect)
+                        .into_iter()
+                        .map(|rect| PageEdit { rect, style: style.clone() }),
+                );
+            }
         }
     }
-    kept
+    // Leftovers go first so every kept edit, which fills its whole rect,
+    // is drawn over them.
+    leftovers.extend(kept);
+    leftovers
+}
+
+/// The parts of `rect` outside `cover`, as up to four rects: the full-height
+/// strips left and right of `cover`, then the strips above and below it
+/// within `cover`'s width.
+fn rect_outside(rect: &Rect, cover: &Rect) -> Vec<Rect> {
+    let (left, right) = (rect.x, rect.x + rect.width);
+    let (top, bottom) = (rect.y, rect.y + rect.height);
+    let inner_left = cover.x.clamp(left, right);
+    let inner_right = (cover.x + cover.width).clamp(left, right);
+    let inner_top = cover.y.clamp(top, bottom);
+    let inner_bottom = (cover.y + cover.height).clamp(top, bottom);
+    [
+        Rect { x: left, y: top, width: inner_left - left, height: rect.height },
+        Rect { x: inner_right, y: top, width: right - inner_right, height: rect.height },
+        Rect { x: inner_left, y: top, width: inner_right - inner_left, height: inner_top - top },
+        Rect {
+            x: inner_left,
+            y: inner_bottom,
+            width: inner_right - inner_left,
+            height: bottom - inner_bottom,
+        },
+    ]
+    .into_iter()
+    .filter(|strip| strip.width > 0.0 && strip.height > 0.0)
+    .collect()
 }
 
 fn edit_style(action: &Action) -> Option<EditStyle> {
@@ -728,5 +772,89 @@ rules:
         assert!(edits
             .iter()
             .all(|edit| matches!(&edit.style, EditStyle::ReplaceText { text, .. } if text == "取引先A")));
+    }
+
+    #[test]
+    fn the_part_a_covering_edit_leaves_out_is_still_edited() {
+        // The larger box covers 80% of the smaller one. Its other 20% (x 100
+        // to 120) held text the smaller edit was meant to hide.
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 20, y: 0, width: 100, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plans = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap();
+
+        let edited = |x: f32, y: f32| {
+            plans[0].iter().any(|edit| {
+                let r = edit.rect;
+                x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height
+            })
+        };
+        for x in [20.0, 60.0, 101.0, 110.0, 119.0] {
+            assert!(edited(x, 10.0), "x {x} left readable: {:?}", plans[0]);
+        }
+        assert!(
+            plans[0].iter().all(|edit| edit.rect.x >= 100.0
+                || matches!(&edit.style, EditStyle::ReplaceText { text, .. } if text == "A社")),
+            "the replacement is painted over: {:?}",
+            plans[0]
+        );
+    }
+
+    #[test]
+    fn a_leftover_does_not_paint_over_a_neighbouring_value() {
+        // The mask is mostly inside A; its leftover (x 100 to 115) lies under
+        // B, which already hides that text and must stay readable as B.
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 100, y: 0, width: 60, height: 20 } }\n    action: { type: replace, value: B社 }\n  - match: { region: { x: 40, y: 0, width: 75, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plans = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap();
+
+        let b = plans[0]
+            .iter()
+            .rposition(|edit| matches!(&edit.style, EditStyle::ReplaceText { text, .. } if text == "B社"))
+            .expect("B is drawn");
+        assert!(
+            plans[0][b + 1..].iter().all(|edit| edit.rect.x + edit.rect.width <= 100.0
+                || edit.rect.x >= 160.0),
+            "an edit drawn after B covers it: {:?}",
+            plans[0]
+        );
+    }
+
+    #[test]
+    fn a_leftover_on_any_side_keeps_its_edits_kind() {
+        let strips = |dropped: &str, x: u32| {
+            let policy = parse_policy(&format!(
+                "rules:\n  - match: {{ region: {{ x: 20, y: 20, width: 100, height: 100 }} }}\n    action: {{ type: replace, value: A社 }}\n  - match: {{ region: {{ x: {x}, y: {x}, width: 100, height: 100 }} }}\n    action: {dropped}\n",
+            ))
+            .unwrap();
+            let mut plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]])
+                .unwrap()
+                .remove(0);
+            plan.retain(|edit| !matches!(edit.style, EditStyle::ReplaceText { .. }));
+            plan.sort_by(|a, b| (a.rect.x, a.rect.y).partial_cmp(&(b.rect.x, b.rect.y)).unwrap());
+            plan
+        };
+        let rect = |x: f32, y: f32, width: f32, height: f32| Rect { x, y, width, height };
+
+        // Up and left of the cover: a replacement's leftover is erased.
+        let erased = strips("{ type: replace, value: B社 }", 10);
+        assert_eq!(
+            erased.iter().map(|edit| edit.rect).collect::<Vec<_>>(),
+            vec![rect(10.0, 10.0, 10.0, 100.0), rect(20.0, 10.0, 90.0, 10.0)]
+        );
+        assert!(erased.iter().all(|edit| edit.style == EditStyle::Erase));
+
+        // Down and right of the cover: a mask's leftover is masked.
+        let masked = strips("{ type: mask }", 30);
+        assert_eq!(
+            masked.iter().map(|edit| edit.rect).collect::<Vec<_>>(),
+            vec![rect(30.0, 120.0, 90.0, 10.0), rect(120.0, 30.0, 10.0, 100.0)]
+        );
+        assert!(masked.iter().all(|edit| edit.style == EditStyle::Mask));
     }
 }
