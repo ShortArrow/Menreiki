@@ -21,6 +21,13 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// Returns whether any rule has an action other than keep.
+    pub fn has_edits(&self) -> bool {
+        self.rules
+            .iter()
+            .any(|rule| !matches!(rule.action, Action::Keep))
+    }
+
     /// Number of rules that transform a fixed page region (`match.region`
     /// with any action but `keep`). The re-OCR audit only checks deny terms
     /// built from text and category rules, so these regions are never
@@ -122,6 +129,9 @@ pub enum PlanError {
     /// A rule's region covers no pixels on any page it applies to, so it would hide nothing.
     #[error("{rule}: region covers no part of any page it applies to (x {}, y {}, width {}, height {})", .rect.x, .rect.y, .rect.width, .rect.height)]
     OffEveryPage { rule: String, rect: Rect },
+    /// A finding that a rule would process covers no part of its page, so nothing would be hidden.
+    #[error("{rule}: a finding on page {page} covers no part of that page (x {}, y {}, width {}, height {})", .rect.x, .rect.y, .rect.width, .rect.height)]
+    FindingOffPage { rule: String, page: usize, rect: Rect },
 }
 
 /// Expands a policy into one edit list per page.
@@ -130,6 +140,7 @@ pub enum PlanError {
 /// numbers inside the policy are 1-based, matching what the user sees.
 /// Returns an error if a region rule other than keep has an unknown page scope keyword, or if a rule other than keep has or matches an area with a NaN position or size, even if its page scope matches no pages.
 /// Also returns an error when a non-keep rule's region has zero or negative width or height.
+/// Also returns an error when the region of a non-keep region rule covers no part of any page it applies to, including when none of its listed pages exists, or when a finding to be processed covers no part of its page.
 pub fn plan_page_edits(
     policy: &Policy,
     ocr_pages: &[PageOcr],
@@ -154,6 +165,17 @@ pub fn plan_page_edits(
                 rect: *rect,
             })
         };
+        let found_on = |page_index: usize, rect: &Rect| {
+            let bounded = drawable(rect)?;
+            if !covers_part_of(&bounded, &ocr_pages[page_index]) {
+                return Err(PlanError::FindingOffPage {
+                    rule: rule_label(rule_index, rule),
+                    page: page_index + 1,
+                    rect: *rect,
+                });
+            }
+            Ok(bounded)
+        };
 
         if let Some(category) = &rule.r#match.category {
             for (page_index, findings) in findings_pages.iter().enumerate() {
@@ -162,7 +184,7 @@ pub fn plan_page_edits(
                 }
                 for finding in findings.iter().filter(|f| &f.category == category) {
                     plans[page_index].push(PageEdit {
-                        rect: drawable(&finding.rect)?,
+                        rect: found_on(page_index, &finding.rect)?,
                         style: style.clone(),
                     });
                 }
@@ -174,7 +196,7 @@ pub fn plan_page_edits(
             for (page_index, ocr) in merged.iter().enumerate() {
                 for finding in detect_page(ocr, &literal) {
                     plans[page_index].push(PageEdit {
-                        rect: drawable(&finding.rect)?,
+                        rect: found_on(page_index, &finding.rect)?,
                         style: style.clone(),
                     });
                 }
@@ -194,7 +216,7 @@ pub fn plan_page_edits(
                     strip_ws(&f.text) == needle && !covers_whole_page(&f.rect, page)
                 }) {
                     plans[page_index].push(PageEdit {
-                        rect: drawable(&finding.rect)?,
+                        rect: found_on(page_index, &finding.rect)?,
                         style: style.clone(),
                     });
                 }
@@ -210,48 +232,25 @@ pub fn plan_page_edits(
                 });
             }
             let scope = rule.r#match.pages.clone();
-            for page_index in 0..plans.len() {
+            let mut reaches_a_page = false;
+            for (page_index, page) in ocr_pages.iter().enumerate() {
                 if scope_contains(&scope, page_index as u16 + 1)? {
+                    reaches_a_page |= covers_part_of(&bounded, page);
                     plans[page_index].push(PageEdit {
                         rect: bounded,
                         style: style.clone(),
                     });
                 }
             }
+            if !reaches_a_page {
+                return Err(PlanError::OffEveryPage {
+                    rule: rule_label(rule_index, rule),
+                    rect: *region,
+                });
+            }
         }
     }
     Ok(plans.into_iter().map(suppress_covered_edits).collect())
-}
-
-/// Returns an error for the first non-keep rule whose region covers no pixel of any page it applies to.
-/// page_sizes gives each page image's pixel width and height in page order.
-/// A rule naming only pages absent from page_sizes is accepted.
-pub fn check_regions_reach_a_page(
-    policy: &Policy,
-    page_sizes: &[(u32, u32)],
-) -> Result<(), PlanError> {
-    for (rule_index, rule) in policy.rules.iter().enumerate() {
-        let Some(region) = &rule.r#match.region else {
-            continue;
-        };
-        if matches!(rule.action, Action::Keep) {
-            continue;
-        }
-        let mut applies_to = Vec::new();
-        for (page_index, size) in page_sizes.iter().enumerate() {
-            if scope_contains(&rule.r#match.pages, page_index as u16 + 1)? {
-                applies_to.push(*size);
-            }
-        }
-        let reached = |size| bounded_rect(region).is_some_and(|rect| covers_part_of(&rect, size));
-        if !applies_to.is_empty() && !applies_to.into_iter().any(reached) {
-            return Err(PlanError::OffEveryPage {
-                rule: rule_label(rule_index, rule),
-                rect: *region,
-            });
-        }
-    }
-    Ok(())
 }
 
 fn rule_label(index: usize, rule: &Rule) -> String {
@@ -274,12 +273,12 @@ fn covers_whole_page(rect: &Rect, page: &PageOcr) -> bool {
         && rect.height >= page.height as f32 * 0.85
 }
 
-/// Returns whether the outward-rounded rect covers at least one pixel of an image of that size.
-fn covers_part_of(rect: &Rect, (width, height): (u32, u32)) -> bool {
+/// This reports whether the rectangle, rounded outward to whole pixels, covers at least one pixel of the page.
+fn covers_part_of(rect: &Rect, page: &PageOcr) -> bool {
     let on = |start: f32, size: f32, limit: u32| {
         start.max(0.0).floor() < (start + size).ceil().min(limit as f32)
     };
-    on(rect.x, rect.width, width) && on(rect.y, rect.height, height)
+    on(rect.x, rect.width, page.width) && on(rect.y, rect.height, page.height)
 }
 
 /// Nested matches (犬芝重工業株式会社 and 芝重工業) are reduced to one kept edit to avoid mixed glyph sizes inside a single box.
@@ -1152,7 +1151,7 @@ rules:
             ))
             .unwrap();
 
-            let error = check_regions_reach_a_page(&policy, &[(1000, 1000)])
+            let error = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]])
                 .expect_err(region)
                 .to_string();
 
@@ -1162,16 +1161,38 @@ rules:
 
     #[test]
     fn a_region_is_checked_only_against_the_pages_it_applies_to() {
-        let check = |scope: &str| {
+        let mut short = page_with_text("one");
+        short.height = 500;
+        let pages = [page_with_text("one"), short];
+        let plan = |scope: &str| {
             let policy = parse_policy(&format!(
                 "rules:\n  - match: {{ region: {{ x: 0, y: 900, width: 1000, height: 100 }}, pages: {scope} }}\n    action: {{ type: mask }}\n",
             ))
             .unwrap();
-            check_regions_reach_a_page(&policy, &[(1000, 1000), (1000, 500)])
+            plan_page_edits(&policy, &pages, &[vec![], vec![]])
         };
 
-        assert!(check("all").is_ok(), "the tall page has this footer");
-        assert!(check("[2]").is_err(), "the short page does not");
-        assert!(check("[9]").is_ok(), "there is no such page");
+        assert!(plan("all").is_ok(), "the tall page has this footer");
+        assert!(plan("[1, 9]").is_ok(), "one of its pages exists");
+        assert!(plan("[2]").is_err(), "the short page has no such footer");
+        assert!(plan("[9]").is_err(), "there is no such page");
+        assert!(plan("[]").is_err(), "it names no page");
+    }
+
+    #[test]
+    fn a_finding_that_covers_no_part_of_its_page_is_refused_by_name() {
+        let policy = parse_policy(
+            "rules:\n  - name: mail\n    match: { category: email }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+        let mut off = email_finding();
+        off.rect.x = 1000.0;
+
+        let error = plan_page_edits(&policy, &[page_with_text("one")], &[vec![off]])
+            .expect_err("the finding cannot be hidden")
+            .to_string();
+
+        assert!(error.contains("rule 1 (mail)"), "{error}");
+        assert!(error.contains("page 1"), "{error}");
     }
 }

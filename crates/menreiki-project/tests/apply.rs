@@ -176,31 +176,41 @@ fn a_region_that_is_not_a_number_stops_apply_before_anything_is_written() {
 }
 
 #[test]
-fn a_region_is_judged_against_the_page_images_not_the_ocr_size() {
-    // Rendering the pages again at another dpi leaves the OCR result as it was.
+fn page_images_of_another_size_than_the_ocr_result_stop_apply() {
+    // `analyze --only render --dpi N` replaces the images and leaves the OCR
+    // result and the findings with positions of the old size.
     let tmp = tempfile::tempdir().unwrap();
     let project_dir = project_fixture(&tmp);
-    let footer = |y: u32| {
-        parse_policy(&format!(
-            "rules:\n  - match: {{ region: {{ x: 0, y: {y}, width: 50, height: 10 }} }}\n    action: {{ type: mask }}\n",
-        ))
-        .unwrap()
-    };
-    let font = Path::new("unused-font");
-
-    for index in 0..2 {
-        fs::write(page_image_path(&project_dir, index), red_png(50, 50)).unwrap();
-    }
     let earlier_render = page_render_path(&project_dir, 0);
     fs::create_dir_all(earlier_render.parent().unwrap()).unwrap();
     fs::write(&earlier_render, b"earlier run").unwrap();
-    apply(&project_dir, &footer(80), font).expect_err("the images end at 50");
-    assert!(!plan_path(&project_dir).exists());
-    assert_eq!(fs::read(&earlier_render).unwrap(), b"earlier run");
 
-    for index in 0..2 {
-        fs::write(page_image_path(&project_dir, index), red_png(200, 200)).unwrap();
+    for size in [50, 200] {
+        fs::write(page_image_path(&project_dir, 1), red_png(size, size)).unwrap();
+        for matcher in ["category: email", "text: clean", "region: { x: 0, y: 0, width: 9, height: 9 }"] {
+            let policy = parse_policy(&format!(
+                "rules:\n  - match: {{ {matcher} }}\n    action: {{ type: mask }}\n",
+            ))
+            .unwrap();
+
+            let error = apply(&project_dir, &policy, Path::new("unused-font"))
+                .expect_err(matcher)
+                .to_string();
+
+            assert!(error.contains("page 2"), "{error}");
+            assert!(!plan_path(&project_dir).exists());
+            assert_eq!(fs::read(&earlier_render).unwrap(), b"earlier run");
+        }
     }
-    apply(&project_dir, &footer(150), font).unwrap();
-    assert_eq!(pixel(&page_render_path(&project_dir, 0), 10, 155), BLACK);
+}
+
+#[test]
+fn a_policy_that_only_keeps_accepts_page_images_of_another_size() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_fixture(&tmp);
+    fs::write(page_image_path(&project_dir, 1), red_png(50, 50)).unwrap();
+    let policy =
+        parse_policy("rules:\n  - match: { category: email }\n    action: { type: keep }\n").unwrap();
+
+    apply(&project_dir, &policy, Path::new("unused-font")).expect("nothing is to be hidden");
 }
