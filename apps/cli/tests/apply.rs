@@ -77,3 +77,29 @@ fn search_command_lists_occurrences() {
         .stdout(predicates::str::contains("page   1"))
         .stdout(predicates::str::contains("1 matches"));
 }
+
+#[test]
+fn apply_command_fails_and_names_a_region_it_cannot_hide() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = analyzed_project(&tmp);
+    let policy_path = tmp.path().join("policy.yaml");
+    fs::write(
+        &policy_path,
+        "rules:\n  - name: footer\n    match: { region: { x: .nan, y: 0, width: 10, height: 10 } }\n    action: { type: mask }\n",
+    )
+    .unwrap();
+
+    assert_cmd::Command::cargo_bin("menreiki")
+        .unwrap()
+        .arg("apply")
+        .arg(&project_dir)
+        .arg("--policy")
+        .arg(&policy_path)
+        .assert()
+        .failure()
+        .stdout(predicates::str::is_empty())
+        .stderr(predicates::str::contains("rule 1 (footer)"));
+
+    assert!(!project_dir.join("renders").exists());
+    assert!(!project_dir.join("decisions").join("plan.json").exists());
+}

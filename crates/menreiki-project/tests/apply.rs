@@ -154,3 +154,23 @@ rules:
     assert!(region.iter().all(|p| *p != RED));
     assert!(region.iter().any(|p| p.0[0] < 128));
 }
+
+#[test]
+fn a_region_that_is_not_a_number_stops_apply_before_anything_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_fixture(&tmp);
+    let good = parse_policy("rules:\n  - match: { category: email }\n    action: { type: mask }\n").unwrap();
+    apply(&project_dir, &good, Path::new("unused-font")).unwrap();
+    let saved = |path: &Path| fs::read(path).unwrap();
+    let plan = saved(&plan_path(&project_dir));
+    let render = saved(&page_render_path(&project_dir, 0));
+
+    let bad = parse_policy(
+        "rules:\n  - match: { category: email }\n    action: { type: remove }\n  - match: { region: { x: .nan, y: 0, width: 10, height: 10 } }\n    action: { type: mask }\n",
+    )
+    .unwrap();
+    apply(&project_dir, &bad, Path::new("unused-font")).expect_err("the region cannot be hidden");
+
+    assert_eq!(saved(&plan_path(&project_dir)), plan);
+    assert_eq!(saved(&page_render_path(&project_dir, 0)), render);
+}

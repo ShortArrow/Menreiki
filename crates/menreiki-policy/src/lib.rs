@@ -38,7 +38,7 @@ impl Policy {
 /// One policy rule: what to match and what to do to every match.
 #[derive(Debug, Deserialize)]
 pub struct Rule {
-    /// Optional label for the rule; not used when planning edits.
+    /// Optional label shown with the rule number when a rule cannot be applied; does not affect planning.
     #[serde(default)]
     pub name: Option<String>,
     /// What the rule applies to.
@@ -113,12 +113,16 @@ pub fn parse_policy(yaml: &str) -> Result<Policy, PolicyError> {
 pub enum PlanError {
     #[error("unknown page scope keyword: {0} (expected \"all\" or a page list)")]
     UnknownPageScope(String),
+    /// A rule that processes an area encounters a NaN position or size and is refused, since skipping it leaves the area unhidden.
+    #[error("{rule}: position or size is not a number (x {}, y {}, width {}, height {})", .rect.x, .rect.y, .rect.width, .rect.height)]
+    NotANumber { rule: String, rect: Rect },
 }
 
 /// Expands a policy into one edit list per page.
 ///
 /// `findings_pages` must be indexed by 0-based page like `ocr_pages`; page
 /// numbers inside the policy are 1-based, matching what the user sees.
+/// Returns an error when a page scope keyword is unknown, or when a rule other than keep has or matches an area with a NaN position or size even if its page scope matches no page.
 pub fn plan_page_edits(
     policy: &Policy,
     ocr_pages: &[PageOcr],
@@ -133,9 +137,15 @@ pub fn plan_page_edits(
         .map(menreiki_core::merge_row_fragments)
         .collect();
 
-    for rule in &policy.rules {
+    for (rule_index, rule) in policy.rules.iter().enumerate() {
         let Some(style) = edit_style(&rule.action) else {
             continue;
+        };
+        let drawable = |rect: &Rect| {
+            bounded_rect(rect).ok_or_else(|| PlanError::NotANumber {
+                rule: rule_label(rule_index, rule),
+                rect: *rect,
+            })
         };
 
         if let Some(category) = &rule.r#match.category {
@@ -145,7 +155,7 @@ pub fn plan_page_edits(
                 }
                 for finding in findings.iter().filter(|f| &f.category == category) {
                     plans[page_index].push(PageEdit {
-                        rect: finding.rect,
+                        rect: drawable(&finding.rect)?,
                         style: style.clone(),
                     });
                 }
@@ -157,7 +167,7 @@ pub fn plan_page_edits(
             for (page_index, ocr) in merged.iter().enumerate() {
                 for finding in detect_page(ocr, &literal) {
                     plans[page_index].push(PageEdit {
-                        rect: finding.rect,
+                        rect: drawable(&finding.rect)?,
                         style: style.clone(),
                     });
                 }
@@ -177,7 +187,7 @@ pub fn plan_page_edits(
                     strip_ws(&f.text) == needle && !covers_whole_page(&f.rect, page)
                 }) {
                     plans[page_index].push(PageEdit {
-                        rect: finding.rect,
+                        rect: drawable(&finding.rect)?,
                         style: style.clone(),
                     });
                 }
@@ -185,11 +195,12 @@ pub fn plan_page_edits(
         }
 
         if let Some(region) = &rule.r#match.region {
+            let region = drawable(region)?;
             let scope = rule.r#match.pages.clone();
             for page_index in 0..plans.len() {
                 if scope_contains(&scope, page_index as u16 + 1)? {
                     plans[page_index].push(PageEdit {
-                        rect: *region,
+                        rect: region,
                         style: style.clone(),
                     });
                 }
@@ -197,6 +208,13 @@ pub fn plan_page_edits(
         }
     }
     Ok(plans.into_iter().map(suppress_covered_edits).collect())
+}
+
+fn rule_label(index: usize, rule: &Rule) -> String {
+    match &rule.name {
+        Some(name) => format!("rule {} ({name})", index + 1),
+        None => format!("rule {}", index + 1),
+    }
 }
 
 fn strip_ws(text: &str) -> String {
@@ -217,7 +235,7 @@ fn covers_whole_page(rect: &Rect, page: &PageOcr) -> bool {
 /// Its part outside that edit is masked if it masked, erased otherwise, and never given a replacement value.
 /// Leftovers come before every kept edit, and among themselves in the order their edits were dropped (largest area first, equal areas in expansion order).
 /// A leftover can be thinner than a pixel and is still kept.
-/// Every edit's rect first goes through `bounded_rect`; an edit with a NaN coordinate or size is omitted (it draws nothing and covers nothing), and infinite edges are moved to ±1e7 pixels, far outside any page, so every rect in the plan is a finite number.
+/// Expects each rect to come from `bounded_rect`, so all its numbers are finite.
 fn suppress_covered_edits(edits: Vec<PageEdit>) -> Vec<PageEdit> {
     let area = |rect: &Rect| rect.width * rect.height;
     let overlap = |a: &Rect, b: &Rect| {
@@ -225,15 +243,7 @@ fn suppress_covered_edits(edits: Vec<PageEdit>) -> Vec<PageEdit> {
         let height = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
         width.max(0.0) * height.max(0.0)
     };
-    let mut ordered: Vec<PageEdit> = edits
-        .into_iter()
-        .filter_map(|edit| {
-            Some(PageEdit {
-                rect: bounded_rect(&edit.rect)?,
-                style: edit.style,
-            })
-        })
-        .collect();
+    let mut ordered = edits;
     ordered.sort_by(|a, b| {
         area(&b.rect)
             .total_cmp(&area(&a.rect))
@@ -266,8 +276,8 @@ fn suppress_covered_edits(edits: Vec<PageEdit>) -> Vec<PageEdit> {
     leftovers
 }
 
-/// Returns the rect with each infinite edge moved to ±1e7, or `None` when a coordinate or size is NaN.
-/// An infinite size runs from the start to that bound, so `x = -inf` with `width = +inf` spans the whole row.
+/// Returns the rect with each finite or infinite edge beyond 1e7 pixels from the origin moved to that distance, or `None` if a coordinate or size is NaN.
+/// An infinite size runs from the start to that bound, so `x = -inf` with `width = +inf` spans the whole row; a rect already within the bound is returned unchanged.
 fn bounded_rect(rect: &Rect) -> Option<Rect> {
     const FAR: f32 = 1.0e7;
     let span = |start: f32, size: f32| {
@@ -883,21 +893,6 @@ rules:
     }
 
     #[test]
-    fn a_region_with_a_non_number_coordinate_does_not_stop_the_plan() {
-        let policy = parse_policy(
-            "rules:\n  - match: { region: { x: .nan, y: 0, width: 200, height: 20 } }\n    action: { type: mask }\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: replace, value: A社 }\n",
-        )
-        .unwrap();
-
-        let plans = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap();
-
-        assert_eq!(plans[0].len(), 1, "{:?}", plans[0]);
-        assert!(plans[0]
-            .iter()
-            .any(|edit| matches!(&edit.style, EditStyle::ReplaceText { text, .. } if text == "A社")));
-    }
-
-    #[test]
     fn leftovers_are_drawn_largest_dropped_edit_first() {
         // Both later edits are dropped under the first. The smaller one is
         // expanded first, yet the larger mask's leftover comes before it.
@@ -913,21 +908,6 @@ rules:
         assert_eq!(styles[0], &EditStyle::Mask);
         assert_eq!(styles[1], &EditStyle::Erase);
         assert!(matches!(styles[2], EditStyle::ReplaceText { text, .. } if text == "A社"));
-    }
-
-    #[test]
-    fn a_region_with_a_non_number_size_is_left_out_of_the_plan() {
-        // Such a region draws nothing, so it must neither cover another
-        // edit nor reach the saved plan, where it cannot be written as JSON.
-        let policy = parse_policy(
-            "rules:\n  - match: { region: { x: 0, y: 0, width: .nan, height: 20 } }\n    action: { type: mask }\n  - match: { region: { x: 10, y: 0, width: 50, height: 20 } }\n    action: { type: replace, value: A社 }\n",
-        )
-        .unwrap();
-
-        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
-
-        assert_eq!(plan.len(), 1, "{plan:?}");
-        assert!(matches!(&plan[0].style, EditStyle::ReplaceText { text, .. } if text == "A社"));
     }
 
     #[test]
@@ -974,5 +954,41 @@ rules:
         let r = plan[0].rect;
         assert_eq!(plan[0].style, EditStyle::Mask, "{plan:?}");
         assert!(r.x.is_finite() && r.width.is_finite() && r.x <= 0.0 && r.x + r.width >= 100_000.0, "{r:?}");
+    }
+
+    #[test]
+    fn a_region_with_a_non_number_is_refused_by_name() {
+        for region in [
+            "{ x: .nan, y: 0, width: 200, height: 20 }",
+            "{ x: 0, y: .nan, width: 200, height: 20 }",
+            "{ x: 0, y: 0, width: .nan, height: 20 }",
+            "{ x: 0, y: 0, width: 200, height: .nan }",
+        ] {
+            let policy = parse_policy(&format!(
+                "rules:\n  - match: {{ text: one }}\n    action: {{ type: mask }}\n  - name: footer\n    match: {{ region: {region}, pages: [9] }}\n    action: {{ type: mask }}\n",
+            ))
+            .unwrap();
+
+            let error = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]])
+                .expect_err(region)
+                .to_string();
+
+            assert!(error.contains("rule 2 (footer)"), "{error}");
+            assert!(error.contains("NaN"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_finding_with_a_non_number_is_refused_too() {
+        let policy =
+            parse_policy("rules:\n  - match: { category: email }\n    action: { type: mask }\n").unwrap();
+        let mut found = email_finding();
+        found.rect.x = f32::NAN;
+
+        let error = plan_page_edits(&policy, &[page_with_text("one")], &[vec![found]])
+            .expect_err("the finding cannot be hidden")
+            .to_string();
+
+        assert!(error.contains("rule 1"), "{error}");
     }
 }
