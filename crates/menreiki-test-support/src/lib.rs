@@ -9,19 +9,50 @@ pub fn minimal_pdf(page_count: u16) -> Vec<u8> {
 /// Builds a PDF with one US-letter page per entry, each showing its text in
 /// 24pt Helvetica near the top-left corner. ASCII text only.
 pub fn minimal_pdf_with_text(page_texts: &[&str]) -> Vec<u8> {
+    let strings: Vec<String> = page_texts
+        .iter()
+        .map(|text| format!("({})", escape_pdf_string(text)))
+        .collect();
+    pdf_with_strings("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", &strings)
+}
+
+/// Builds a PDF with one US-letter page per entry, each showing its Japanese
+/// text in 24pt near the top-left corner. The font (MS Gothic) is named, not
+/// embedded, so the reader draws with a font installed on the machine.
+pub fn minimal_pdf_with_japanese_text(page_texts: &[&str]) -> Vec<u8> {
+    let strings: Vec<String> = page_texts
+        .iter()
+        .map(|text| {
+            let codes: String = text.encode_utf16().map(|unit| format!("{unit:04X}")).collect();
+            format!("<{codes}>")
+        })
+        .collect();
+    pdf_with_strings(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /MS-Gothic /Encoding /UniJIS-UCS2-H \
+         /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /MS-Gothic \
+         /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /DW 1000 \
+         /FontDescriptor << /Type /FontDescriptor /FontName /MS-Gothic /Flags 5 \
+         /FontBBox [0 -137 1000 859] /ItalicAngle 0 /Ascent 859 /Descent -137 \
+         /CapHeight 769 /StemV 78 >> >>] >>",
+        &strings,
+    )
+}
+
+/// One page per PDF string object, all drawn with the font object `font`.
+fn pdf_with_strings(font: &str, strings: &[String]) -> Vec<u8> {
     let mut objects: Vec<String> = Vec::new();
     objects.push("<< /Type /Catalog /Pages 2 0 R >>".to_string());
-    let kids: Vec<String> = (0..page_texts.len())
+    let kids: Vec<String> = (0..strings.len())
         .map(|index| format!("{} 0 R", 4 + 2 * index))
         .collect();
     objects.push(format!(
         "<< /Type /Pages /Kids [{}] /Count {} >>",
         kids.join(" "),
-        page_texts.len()
+        strings.len()
     ));
-    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string());
-    for (index, text) in page_texts.iter().enumerate() {
-        let content = format!("BT /F1 24 Tf 72 700 Td ({}) Tj ET", escape_pdf_string(text));
+    objects.push(font.to_string());
+    for (index, string) in strings.iter().enumerate() {
+        let content = format!("BT /F1 24 Tf 72 700 Td {string} Tj ET");
         objects.push(format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
              /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",

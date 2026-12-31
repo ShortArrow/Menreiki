@@ -121,6 +121,7 @@ pub fn builtin_rules() -> Vec<RegexRule> {
 /// - spurious whitespace (CJK engines split lines into one-character words,
 ///   scattering spaces)
 /// - hiragana/katakana homoglyphs (ベ read as べ)
+/// - small/large kana (ァ read as ア, ア read as ァ; and the same in hiragana)
 /// - dash-like character confusions (- read as ー)
 ///
 /// It also matches across a line break into the next line of the same
@@ -202,18 +203,11 @@ fn legal_forms() -> String {
         .join("|")
 }
 
-/// A regex fragment matching `character` and everything OCR plausibly
-/// confuses it with (hiragana/katakana homoglyphs, dash variants).
+/// Returns a regex fragment matching `character` and everything OCR plausibly confuses it with
+/// (hiragana/katakana homoglyphs, dash variants, and small/large kana forms).
 fn confusable_class(character: char) -> String {
     let mut variants = vec![character];
-    let code = character as u32;
-    if let Some(counterpart) = match code {
-        0x30A1..=0x30F6 => char::from_u32(code - 0x60),
-        0x3041..=0x3096 => char::from_u32(code + 0x60),
-        _ => None,
-    } {
-        variants.push(counterpart);
-    }
+    variants.extend(kana_lookalikes(character));
     if DASH_CHARS.contains(character) {
         variants.extend(DASH_CHARS.chars().filter(|dash| *dash != character));
     }
@@ -228,6 +222,53 @@ fn confusable_class(character: char) -> String {
         class.push(']');
         class
     }
+}
+
+/// A table of (small, large) katakana pairs.
+const SMALL_AND_LARGE_KATAKANA: [(char, char); 12] = [
+    ('ァ', 'ア'),
+    ('ィ', 'イ'),
+    ('ゥ', 'ウ'),
+    ('ェ', 'エ'),
+    ('ォ', 'オ'),
+    ('ッ', 'ツ'),
+    ('ャ', 'ヤ'),
+    ('ュ', 'ユ'),
+    ('ョ', 'ヨ'),
+    ('ヮ', 'ワ'),
+    ('ヵ', 'カ'),
+    ('ヶ', 'ケ'),
+];
+
+/// Returns the other kana that count as `character`: its counterpart in the other script, its other size, and both; empty for a non-kana character.
+fn kana_lookalikes(character: char) -> Vec<char> {
+    let katakana = match character {
+        'ぁ'..='ゖ' => shift(character, 0x60),
+        'ァ'..='ヶ' => character,
+        _ => return Vec::new(),
+    };
+    let other_size = SMALL_AND_LARGE_KATAKANA.iter().find_map(|&(small, large)| {
+        if katakana == small {
+            Some(large)
+        } else if katakana == large {
+            Some(small)
+        } else {
+            None
+        }
+    });
+    [Some(katakana), other_size]
+        .into_iter()
+        .flatten()
+        .flat_map(|form| [form, shift(form, -0x60)])
+        .filter(|form| *form != character)
+        .collect()
+}
+
+fn shift(character: char, by: i32) -> char {
+    (character as u32)
+        .checked_add_signed(by)
+        .and_then(char::from_u32)
+        .unwrap_or(character)
 }
 
 #[cfg(test)]
@@ -605,6 +646,58 @@ mod tests {
 
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].text, "株式会社ベータ電機");
+    }
+
+    /// Every small kana with its large form, in both scripts.
+    const SMALL_AND_LARGE_KANA: [(char, char); 24] = [
+        ('ァ', 'ア'), ('ィ', 'イ'), ('ゥ', 'ウ'), ('ェ', 'エ'), ('ォ', 'オ'), ('ッ', 'ツ'),
+        ('ャ', 'ヤ'), ('ュ', 'ユ'), ('ョ', 'ヨ'), ('ヮ', 'ワ'), ('ヵ', 'カ'), ('ヶ', 'ケ'),
+        ('ぁ', 'あ'), ('ぃ', 'い'), ('ぅ', 'う'), ('ぇ', 'え'), ('ぉ', 'お'), ('っ', 'つ'),
+        ('ゃ', 'や'), ('ゅ', 'ゆ'), ('ょ', 'よ'), ('ゎ', 'わ'), ('ゕ', 'か'), ('ゖ', 'け'),
+    ];
+
+    fn finds_term_read_as(term: &str, read: &str) -> bool {
+        let findings = detect_page(&page(&[read]), &[literal_rule("organization", term)]);
+        findings.len() == 1 && findings[0].text == read
+    }
+
+    #[test]
+    fn literal_rule_matches_a_small_kana_read_as_its_large_form() {
+        let missed: Vec<char> = SMALL_AND_LARGE_KANA
+            .iter()
+            .filter(|(small, large)| {
+                !finds_term_read_as(&format!("東{small}京"), &format!("東{large}京"))
+            })
+            .map(|(small, _)| *small)
+            .collect();
+
+        assert_eq!(missed, Vec::<char>::new());
+    }
+
+    #[test]
+    fn literal_rule_matches_a_large_kana_read_as_its_small_form() {
+        let missed: Vec<char> = SMALL_AND_LARGE_KANA
+            .iter()
+            .filter(|(small, large)| {
+                !finds_term_read_as(&format!("東{large}京"), &format!("東{small}京"))
+            })
+            .map(|(_, large)| *large)
+            .collect();
+
+        assert_eq!(missed, Vec::<char>::new());
+    }
+
+    #[test]
+    fn literal_rule_matches_kana_that_differ_in_both_size_and_script() {
+        assert!(finds_term_read_as("東ァ京", "東あ京"));
+        assert!(finds_term_read_as("東あ京", "東ァ京"));
+    }
+
+    #[test]
+    fn literal_rule_keeps_different_kana_apart() {
+        assert!(!finds_term_read_as("東ァ京", "東イ京"));
+        assert!(!finds_term_read_as("東カ京", "東ガ京"));
+        assert!(!finds_term_read_as("東ハ京", "東バ京"));
     }
 
     #[test]
