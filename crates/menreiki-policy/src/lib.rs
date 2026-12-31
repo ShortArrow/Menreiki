@@ -275,6 +275,9 @@ fn bounded_rect(rect: &Rect) -> Option<Rect> {
             return None;
         }
         let end = if size.is_infinite() { size } else { start + size };
+        if start.abs() <= FAR && end.abs() <= FAR {
+            return Some((start, size));
+        }
         let start = start.clamp(-FAR, FAR);
         Some((start, end.clamp(-FAR, FAR) - start))
     };
@@ -942,6 +945,21 @@ rules:
         let r = plan[0].rect;
         assert!([r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()), "{r:?}");
         assert!(r.x <= 0.0 && r.x + r.width >= 100_000.0, "{r:?}");
+    }
+
+    #[test]
+    fn of_two_equal_sized_edits_the_first_still_wins() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 183.9, y: 0, width: 97.2, height: 20 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 185.5, y: 0, width: 97.2, height: 20 } }\n    action: { type: replace, value: B社 }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert!(
+            plan.iter().any(|edit| matches!(&edit.style, EditStyle::ReplaceText { text, .. } if text == "A社")),
+            "{plan:?}"
+        );
     }
 
     #[test]
