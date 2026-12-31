@@ -205,6 +205,42 @@ fn page_images_of_another_size_than_the_ocr_result_stop_apply() {
 }
 
 #[test]
+fn the_size_error_names_the_full_analysis_and_warns_against_a_narrower_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_fixture(&tmp);
+    fs::write(page_image_path(&project_dir, 1), red_png(50, 50)).unwrap();
+    let policy =
+        parse_policy("rules:\n  - match: { category: email }\n    action: { type: mask }\n").unwrap();
+
+    let error = apply(&project_dir, &policy, Path::new("unused-font"))
+        .expect_err("the image has another size")
+        .to_string();
+
+    // the sentence is shown untranslated, so it must quote the app's labels
+    // exactly, in both languages
+    let labels = include_str!("../../../apps/desktop/src/i18n.tsx");
+    for (key, quoted) in [
+        ("reanalyze", ["Re-analyze…", "再解析…"]),
+        ("reanalyzeAll", ["Everything (from scratch)", "すべて（最初から）"]),
+        ("reanalyzeOcr", ["OCR and detection only", "OCRのみ＋検出"]),
+    ] {
+        for label in quoted {
+            let entry = format!("\"review.{key}\": \"{label}\"");
+            assert!(labels.contains(&entry), "not a label of the app: {entry}");
+        }
+    }
+    // every clause changes what a person does next, so the whole text counts
+    assert_eq!(
+        error,
+        "page 2: the image is 50 x 50 pixels but its text was recognized at 100 x 100; \
+         in the app, choose 'Re-analyze…' ('再解析…') then 'Everything (from scratch)' ('すべて（最初から）'), or in the CLI run menreiki analyze <project> without --only or --resume; \
+         hand-added findings and findings suggested by an LLM/VLM are deleted and both must be made again; \
+         check hand-drawn regions, policy-file regions, and per-place text alignment, and set them again only if they were placed at a resolution other than that of the new images; \
+         do not use 'OCR and detection only' ('OCRのみ＋検出') or --only ocr, and do not re-analyze a single page: apply may then paint the wrong place and still report success"
+    );
+}
+
+#[test]
 fn a_policy_that_only_keeps_accepts_page_images_of_another_size() {
     let tmp = tempfile::tempdir().unwrap();
     let project_dir = project_fixture(&tmp);
