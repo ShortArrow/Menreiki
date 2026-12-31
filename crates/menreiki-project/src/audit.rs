@@ -37,6 +37,9 @@ pub enum AuditOutputError {
 /// the recorded finding texts of its category rules). Writes
 /// `audit/report.json` and returns the report.
 ///
+/// Candidates of a page past the last render are not checked: apply did
+/// not use them.
+///
 /// Region rules (`match.region`, i.e. erase/mask rectangles) are not checked:
 /// the audit only looks for deny terms. When a policy has region rules but
 /// yields no text term, `NoTextTerms` reports how many went unchecked.
@@ -57,8 +60,14 @@ pub fn audit_output(
         .filter(|term| !term.trim().is_empty())
         .cloned()
         .collect();
+    let mut total: u16 = 0;
+    while page_render_path(project_dir, total).exists() {
+        total += 1;
+    }
     if let Some(policy) = policy {
-        terms.extend(deny_terms_from_policy(policy, &load_findings(project_dir)?));
+        let mut findings = load_findings(project_dir)?;
+        findings.retain(|page| page.page_index < total);
+        terms.extend(deny_terms_from_policy(policy, &findings));
     }
     terms.sort();
     terms.dedup();
@@ -71,10 +80,6 @@ pub fn audit_output(
         });
     }
 
-    let mut total: u16 = 0;
-    while page_render_path(project_dir, total).exists() {
-        total += 1;
-    }
     if total == 0 {
         return Err(AuditOutputError::NoRenders);
     }
