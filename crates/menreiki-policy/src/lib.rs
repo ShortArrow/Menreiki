@@ -16,7 +16,7 @@ use serde::Deserialize;
 /// A parsed policy document.
 #[derive(Debug, Deserialize)]
 pub struct Policy {
-    /// Rules, expanded in this order; [`plan_page_edits`] then drops edits mostly covered by one at least as large and still masks or erases the part of each that the larger one leaves out.
+    /// Rules are expanded in this order; [`plan_page_edits`] then drops an edit mostly covered by a kept edit at least as large, and masks or erases the part of it outside that edit.
     pub rules: Vec<Rule>,
 }
 
@@ -212,13 +212,12 @@ fn covers_whole_page(rect: &Rect, page: &PageOcr) -> bool {
         && rect.height >= page.height as f32 * 0.85
 }
 
-/// Drops edits whose rect is mostly covered by a kept edit at least as large on the same
-/// page. Nested matches (犬芝重工業株式会社 and 芝重工業) would otherwise both
-/// draw, the smaller one re-erasing part of the larger one's replacement and
-/// leaving mixed glyph sizes inside a single box. The part of a dropped edit
-/// outside the covering edit is still edited, so no text it was meant to hide
-/// stays readable: masked if the dropped edit masked, erased otherwise. Those
-/// leftovers come first, so the kept edits are drawn over them.
+/// Nested matches (犬芝重工業株式会社 and 芝重工業) are reduced to one kept edit to avoid mixed glyph sizes inside a single box.
+/// An edit at least 70% covered by one kept edit of equal or larger area is dropped.
+/// Its part outside that edit is masked if it masked, erased otherwise, and never given a replacement value.
+/// Leftovers come before every kept edit, and among themselves in the order their edits were dropped (largest area first, equal areas in expansion order).
+/// A leftover can be thinner than a pixel and is still kept.
+/// Every edit's rect first goes through `bounded_rect`; an edit with a NaN coordinate or size is omitted (it draws nothing and covers nothing), and infinite edges are moved to ±1e7 pixels, far outside any page, so every rect in the plan is a finite number.
 fn suppress_covered_edits(edits: Vec<PageEdit>) -> Vec<PageEdit> {
     let area = |rect: &Rect| rect.width * rect.height;
     let overlap = |a: &Rect, b: &Rect| {
@@ -226,11 +225,18 @@ fn suppress_covered_edits(edits: Vec<PageEdit>) -> Vec<PageEdit> {
         let height = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
         width.max(0.0) * height.max(0.0)
     };
-    let mut ordered = edits;
+    let mut ordered: Vec<PageEdit> = edits
+        .into_iter()
+        .filter_map(|edit| {
+            Some(PageEdit {
+                rect: bounded_rect(&edit.rect)?,
+                style: edit.style,
+            })
+        })
+        .collect();
     ordered.sort_by(|a, b| {
         area(&b.rect)
-            .partial_cmp(&area(&a.rect))
-            .unwrap_or(std::cmp::Ordering::Equal)
+            .total_cmp(&area(&a.rect))
     });
     let mut kept: Vec<PageEdit> = Vec::new();
     let mut leftovers: Vec<PageEdit> = Vec::new();
@@ -254,22 +260,37 @@ fn suppress_covered_edits(edits: Vec<PageEdit>) -> Vec<PageEdit> {
             }
         }
     }
-    // Leftovers go first so every kept edit, which fills its whole rect,
-    // is drawn over them.
+    // Kept edits fill their whole rect, so drawing them after the leftovers
+    // keeps their values on top.
     leftovers.extend(kept);
     leftovers
 }
 
-/// The parts of `rect` outside `cover`, as up to four rects: the full-height
-/// strips left and right of `cover`, then the strips above and below it
-/// within `cover`'s width.
+/// Returns the rect with each infinite edge moved to ±1e7, or `None` when a coordinate or size is NaN.
+/// An infinite size runs from the start to that bound, so `x = -inf` with `width = +inf` spans the whole row.
+fn bounded_rect(rect: &Rect) -> Option<Rect> {
+    const FAR: f32 = 1.0e7;
+    let span = |start: f32, size: f32| {
+        if start.is_nan() || size.is_nan() {
+            return None;
+        }
+        let end = if size.is_infinite() { size } else { start + size };
+        let start = start.clamp(-FAR, FAR);
+        Some((start, end.clamp(-FAR, FAR) - start))
+    };
+    let (x, width) = span(rect.x, rect.width)?;
+    let (y, height) = span(rect.y, rect.height)?;
+    Some(Rect { x, y, width, height })
+}
+
+/// The parts of `rect` outside `cover` are up to four rects (full-height strips left and right of `cover`, then strips above and below within `cover`'s width).
 fn rect_outside(rect: &Rect, cover: &Rect) -> Vec<Rect> {
     let (left, right) = (rect.x, rect.x + rect.width);
     let (top, bottom) = (rect.y, rect.y + rect.height);
-    let inner_left = cover.x.clamp(left, right);
-    let inner_right = (cover.x + cover.width).clamp(left, right);
-    let inner_top = cover.y.clamp(top, bottom);
-    let inner_bottom = (cover.y + cover.height).clamp(top, bottom);
+    let inner_left = cover.x.max(left).min(right);
+    let inner_right = (cover.x + cover.width).max(left).min(right);
+    let inner_top = cover.y.max(top).min(bottom);
+    let inner_bottom = (cover.y + cover.height).max(top).min(bottom);
     [
         Rect { x: left, y: top, width: inner_left - left, height: rect.height },
         Rect { x: inner_right, y: top, width: right - inner_right, height: rect.height },
@@ -856,5 +877,84 @@ rules:
             vec![rect(30.0, 120.0, 90.0, 10.0), rect(120.0, 30.0, 10.0, 100.0)]
         );
         assert!(masked.iter().all(|edit| edit.style == EditStyle::Mask));
+    }
+
+    #[test]
+    fn a_region_with_a_non_number_coordinate_does_not_stop_the_plan() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: .nan, y: 0, width: 50, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plans = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap();
+
+        assert_eq!(plans[0].len(), 1, "{:?}", plans[0]);
+        assert!(plans[0]
+            .iter()
+            .any(|edit| matches!(&edit.style, EditStyle::ReplaceText { text, .. } if text == "A社")));
+    }
+
+    #[test]
+    fn leftovers_are_drawn_largest_dropped_edit_first() {
+        // Both later edits are dropped under the first. The smaller one is
+        // expanded first, yet the larger mask's leftover comes before it.
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 50, y: 0, width: 55, height: 20 } }\n    action: { type: replace, value: B社 }\n  - match: { region: { x: 20, y: 0, width: 100, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        let styles: Vec<&EditStyle> = plan.iter().map(|edit| &edit.style).collect();
+        assert_eq!(styles.len(), 3, "{plan:?}");
+        assert_eq!(styles[0], &EditStyle::Mask);
+        assert_eq!(styles[1], &EditStyle::Erase);
+        assert!(matches!(styles[2], EditStyle::ReplaceText { text, .. } if text == "A社"));
+    }
+
+    #[test]
+    fn a_region_with_a_non_number_size_is_left_out_of_the_plan() {
+        // Such a region draws nothing, so it must neither cover another
+        // edit nor reach the saved plan, where it cannot be written as JSON.
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: .nan, height: 20 } }\n    action: { type: mask }\n  - match: { region: { x: 10, y: 0, width: 50, height: 20 } }\n    action: { type: replace, value: A社 }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert!(matches!(&plan[0].style, EditStyle::ReplaceText { text, .. } if text == "A社"));
+    }
+
+    #[test]
+    fn a_region_running_to_infinity_is_still_masked() {
+        // The renderer draws such a region up to the page edge.
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: .inf, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert_eq!(plan[0].style, EditStyle::Mask);
+        let r = plan[0].rect;
+        assert!([r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()), "{r:?}");
+        assert!(r.x <= 0.0 && r.x + r.width >= 100_000.0, "{r:?}");
+    }
+
+    #[test]
+    fn a_region_from_minus_to_plus_infinity_masks_the_whole_row() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: -.inf, y: 0, width: .inf, height: 20 } }\n    action: { type: mask }\n  - match: { region: { x: 10, y: 0, width: 50, height: 20 } }\n    action: { type: replace, value: A社 }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        let r = plan[0].rect;
+        assert_eq!(plan[0].style, EditStyle::Mask, "{plan:?}");
+        assert!(r.x.is_finite() && r.width.is_finite() && r.x <= 0.0 && r.x + r.width >= 100_000.0, "{r:?}");
     }
 }
