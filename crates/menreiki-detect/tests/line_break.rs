@@ -115,6 +115,24 @@ fn distant_lines_of_a_turned_page_are_not_joined() {
 }
 
 #[test]
+fn a_match_inside_a_long_word_takes_the_whole_word_on_a_turned_page() {
+    let level = Rect { x: 1000.0, y: 1000.0, width: 600.0, height: 40.0 };
+    let word = level.turned(10.0, (1500.0, 1500.0));
+    let text = "taro.gamma.denshi@example.com";
+    let ocr = PageOcr {
+        text_angle: 10.0,
+        width: 3000,
+        height: 3000,
+        lines: vec![line(text, word.x, word.y, word.width, word.height)],
+    };
+
+    let findings = detect_page(&ocr, &[literal("gamma.denshi")]);
+
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].rect, word);
+}
+
+#[test]
 fn a_match_along_a_steeply_turned_line_is_kept() {
     let text = "あ".repeat(80);
     let ocr = PageOcr {
