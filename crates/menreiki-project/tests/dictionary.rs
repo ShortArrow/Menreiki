@@ -48,6 +48,7 @@ fn dictionary_terms_become_findings_on_analysis() {
 
     fs::create_dir_all(project_dir.join(OCR_DIR)).unwrap();
     let page = PageOcr {
+        text_angle: 0.0,
         width: 1000,
         height: 100,
         lines: vec![OcrLine {

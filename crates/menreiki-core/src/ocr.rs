@@ -64,7 +64,7 @@ pub fn merge_row_fragments(page: &PageOcr) -> PageOcr {
     let mut lines: Vec<OcrLine> = Vec::new();
     let mut frags: Vec<(Rect, &OcrLine)> = Vec::new();
     for line in &page.lines {
-        match line_bounds(line) {
+        match line_bounds(&page.level_words(&line.words)) {
             Some(rect) if is_single_char(line) => frags.push((rect, line)),
             _ => lines.push(line.clone()),
         }
@@ -122,7 +122,7 @@ pub fn merge_row_fragments(page: &PageOcr) -> PageOcr {
             .collect();
         if horizontal {
             lines.push(OcrLine {
-                text: compose_line_text(&words),
+                text: compose_line_text(&page.level_words(&words)),
                 words,
             });
         } else {
@@ -142,6 +142,7 @@ pub fn merge_row_fragments(page: &PageOcr) -> PageOcr {
         }
     }
     PageOcr {
+        text_angle: page.text_angle,
         width: page.width,
         height: page.height,
         lines,
@@ -157,7 +158,10 @@ pub fn merge_row_fragments(page: &PageOcr) -> PageOcr {
 /// reaches OCR as one *line per character* whose stored order follows the
 /// jittered tops, so neither the stored order nor a naive (y, x) sort reads
 /// correctly — 犬芝重工業株式会社 came out as 芝株重業式社犬工.
-pub fn reading_order_text(words: &[Span]) -> String {
+///
+/// Words of a turned page are ordered as if its text were level.
+pub fn reading_order_text(page: &PageOcr, words: &[Span]) -> String {
+    let words = page.level_words(words);
     let mut sorted: Vec<&Span> = words.iter().collect();
     sorted.sort_by(|a, b| {
         (a.rect.y + a.rect.height / 2.0)
@@ -246,8 +250,8 @@ fn horizontal_overlap(a: &Rect, b: &Rect) -> f32 {
     (right - left).max(0.0)
 }
 
-fn line_bounds(line: &OcrLine) -> Option<Rect> {
-    let mut words = line.words.iter();
+fn line_bounds(words: &[Span]) -> Option<Rect> {
+    let mut words = words.iter();
     let first = words.next()?.rect;
     Some(words.fold(first, |bounds, word| bounds.union(&word.rect)))
 }
@@ -265,8 +269,18 @@ pub struct PageOcr {
     pub width: u32,
     /// Page image height in pixels.
     pub height: u32,
+    /// The number of degrees clockwise by which the page's text is turned in
+    /// the picture, as reported by the engine. Zero when the text is level or
+    /// no angle was reported. Word boxes are positions in the picture, with the
+    /// turn included in them.
+    #[serde(default, skip_serializing_if = "is_level")]
+    pub text_angle: f32,
     /// Recognized lines in reading order.
     pub lines: Vec<OcrLine>,
+}
+
+fn is_level(angle: &f32) -> bool {
+    *angle == 0.0
 }
 
 impl PageOcr {
@@ -277,6 +291,20 @@ impl PageOcr {
             .map(|line| line.text.as_str())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// Returns where `rect` would lie if the page's text were level. This is
+    /// only for comparing boxes with each other, not a position in the picture.
+    pub fn level(&self, rect: Rect) -> Rect {
+        rect.unturned(self.text_angle, (self.width as f32 / 2.0, self.height as f32 / 2.0))
+    }
+
+    /// Returns the words with their boxes as [`PageOcr::level`] gives them.
+    pub fn level_words(&self, words: &[Span]) -> Vec<Span> {
+        words
+            .iter()
+            .map(|word| Span { text: word.text.clone(), rect: self.level(word.rect) })
+            .collect()
     }
 }
 
@@ -299,6 +327,7 @@ mod tests {
     #[test]
     fn reconstructs_text_line_by_line() {
         let page = PageOcr {
+            text_angle: 0.0,
             width: 100,
             height: 100,
             lines: vec![
@@ -375,6 +404,7 @@ mod tests {
         // Line-joining matching reads lines in order, so the order of runs
         // must not change from one call to the next.
         let page = PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 1000,
             lines: (0..6)
@@ -404,6 +434,7 @@ mod tests {
     fn merges_letter_spaced_fragments_on_one_row() {
         // Each character came back as its own line, all on the same row.
         let page = PageOcr {
+            text_angle: 0.0,
             width: 400,
             height: 100,
             lines: vec![
@@ -424,6 +455,7 @@ mod tests {
     fn keeps_stacked_box_lines_separate() {
         // A centered two-line box: different rows must not merge.
         let page = PageOcr {
+            text_angle: 0.0,
             width: 400,
             height: 200,
             lines: vec![
@@ -468,7 +500,7 @@ mod tests {
         words.reverse();
         words.swap(0, 4);
 
-        assert_eq!(reading_order_text(&words), "犬芝重工業株式会社");
+        assert_eq!(reading_order_text(&turned_page(0.0, Vec::new()), &words), "犬芝重工業株式会社");
     }
 
     #[test]
@@ -482,7 +514,7 @@ mod tests {
             jittered("ー", 50.0, 101.0),
         ];
 
-        assert_eq!(reading_order_text(&words), "モジュール 部");
+        assert_eq!(reading_order_text(&turned_page(0.0, Vec::new()), &words), "モジュール 部");
     }
 
     #[test]
@@ -491,6 +523,7 @@ mod tests {
         // a column. Reassemble it both top-to-bottom and bottom-to-top, since
         // the rotation direction (and so the reading order) is unknown.
         let page = PageOcr {
+            text_angle: 0.0,
             width: 200,
             height: 400,
             lines: vec![
@@ -525,6 +558,7 @@ mod tests {
             }
         }
         let page = PageOcr {
+            text_angle: 0.0,
             width: 200,
             height: 200,
             lines,
@@ -540,6 +574,7 @@ mod tests {
         // Two table cells on the same row, close together (separated only by a
         // ruling line): multi-character text must never merge into one word.
         let page = PageOcr {
+            text_angle: 0.0,
             width: 400,
             height: 100,
             lines: vec![
@@ -569,6 +604,7 @@ mod tests {
     fn keeps_distant_columns_on_the_same_row_separate() {
         // Same row but far apart (two labels / columns): must not merge.
         let page = PageOcr {
+            text_angle: 0.0,
             width: 800,
             height: 100,
             lines: vec![
@@ -584,6 +620,7 @@ mod tests {
 
     fn merged_texts(lines: Vec<OcrLine>) -> Vec<String> {
         let page = PageOcr {
+            text_angle: 0.0,
             width: 400,
             height: 400,
             lines,
@@ -678,6 +715,65 @@ mod tests {
         assert_eq!(merged_texts(lines), ["犬芝重工業"]);
     }
 
+    fn turned_page(degrees: f32, lines: Vec<OcrLine>) -> PageOcr {
+        let mut page = PageOcr { text_angle: degrees, width: 1000, height: 1000, lines };
+        for word in page.lines.iter_mut().flat_map(|line| &mut line.words) {
+            word.rect = word.rect.turned(degrees, (500.0, 500.0));
+        }
+        page
+    }
+
+    fn name_letters(step: (f32, f32)) -> Vec<OcrLine> {
+        ["犬", "芝", "工", "業", "株", "式", "会", "社"]
+            .iter()
+            .enumerate()
+            .map(|(index, ch)| {
+                char_line(ch, 300.0 + index as f32 * step.0, 300.0 + index as f32 * step.1)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn letters_of_a_turned_page_merge_as_on_the_level_page() {
+        let grid = (0..12)
+            .map(|index| char_line("8", 300.0 + (index % 3) as f32 * 25.0, 300.0 + (index / 3) as f32 * 40.0))
+            .collect();
+        for letters in [name_letters((58.0, 0.0)), name_letters((27.0, 0.0)), name_letters((0.0, 58.0)), name_letters((30.0, 6.0)), grid] {
+            let texts = |degrees: f32| -> Vec<String> {
+                let merged = merge_row_fragments(&turned_page(degrees, letters.clone()));
+                merged.lines.into_iter().map(|line| line.text).collect()
+            };
+
+            for degrees in [-30.0, -3.2, 14.0] {
+                assert_eq!(texts(degrees), texts(0.0), "{degrees} degrees");
+            }
+        }
+    }
+
+    #[test]
+    fn merging_keeps_the_page_turned_and_its_boxes_in_the_picture() {
+        let page = turned_page(10.0, name_letters((30.0, 0.0)));
+
+        let merged = merge_row_fragments(&page);
+
+        assert_eq!(merged.text_angle, 10.0);
+        assert_eq!(merged.lines[0].words[0].rect, page.lines[0].words[0].rect);
+    }
+
+    #[test]
+    fn reading_order_keeps_the_rows_of_a_turned_page_apart() {
+        let row = |text: &str, y: f32| -> Vec<OcrLine> {
+            let letter = |(index, ch): (usize, char)| char_line(&ch.to_string(), 300.0 + index as f32 * 20.0, y);
+            text.chars().enumerate().map(letter).collect()
+        };
+        let page = turned_page(10.0, [row("いろはにほへとちりぬ", 300.0), row("るをわかよたれそつね", 330.0)].concat());
+        let words: Vec<Span> = page.lines.iter().flat_map(|line| line.words.clone()).collect();
+
+        let text = reading_order_text(&page, &words);
+
+        assert_eq!(text, "いろはにほへとちりぬ るをわかよたれそつね");
+    }
+
     #[test]
     fn a_grid_away_from_the_page_origin_stays_separate() {
         let mut lines = Vec::new();
@@ -687,6 +783,7 @@ mod tests {
             }
         }
         let page = PageOcr {
+            text_angle: 0.0,
             width: 400,
             height: 400,
             lines,
@@ -700,7 +797,7 @@ mod tests {
         // Two rows whose boxes touch by 2 px of their 20 px height.
         let words = [jittered("下", 0.0, 118.0), jittered("上", 30.0, 100.0)];
 
-        assert_eq!(reading_order_text(&words), "上 下");
+        assert_eq!(reading_order_text(&turned_page(0.0, Vec::new()), &words), "上 下");
     }
 
     #[test]
@@ -723,6 +820,6 @@ mod tests {
             word("下", 0.0, 170.0, 10.0),
         ];
 
-        assert_eq!(reading_order_text(&words), "上 大小 下");
+        assert_eq!(reading_order_text(&turned_page(0.0, Vec::new()), &words), "上 大小 下");
     }
 }

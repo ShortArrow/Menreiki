@@ -428,6 +428,9 @@ export const ja = {
   "review.auditPassUndecidedNote":
     "未判断の候補 {count} 種類は、監査の検査語の作成元に含まれていません。",
   "review.residual": "p.{page} 残存 [{term}] {text}",
+  "review.auditKanaSizeNote":
+    "監査する語とかなの大きさだけが違う文字が {count} か所あります。OCRの読み違いか、別の語かもしれません。クリックして目で確認してください。",
+  "review.kanaSizeDifference": "p.{page} 要確認 [{term}] {text}",
   "review.regionPreview": "領域プレビュー（全{pages}ページ・{action}）",
   "review.regionPreviewHint":
     "この領域が各ページで何を含むか確認してから適用してください。",
@@ -877,6 +880,9 @@ export const en: Record<MessageKey, string> = {
   "review.auditPassUndecidedNote":
     "The {count} undecided candidate kinds are not among the sources of the audit's search terms.",
   "review.residual": "p.{page} residual [{term}] {text}",
+  "review.auditKanaSizeNote":
+    "{count} place(s) differ from a searched term only in kana size. They may be misread terms or other words. Click each one and check it by eye.",
+  "review.kanaSizeDifference": "p.{page} check by eye [{term}] {text}",
   "review.regionPreview": "Region preview (all {pages} pages, {action})",
   "review.regionPreviewHint":
     "Check what this region covers on each page before applying it.",

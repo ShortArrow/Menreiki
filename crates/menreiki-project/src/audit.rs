@@ -37,6 +37,9 @@ pub enum AuditOutputError {
 /// the recorded finding texts of its category rules). Writes
 /// `audit/report.json` and returns the report.
 ///
+/// Every reading the engine gives of a page is searched, so a term in the
+/// engine's own text is found even if a correction changed it.
+///
 /// Region rules (`match.region`, i.e. erase/mask rectangles) are not checked:
 /// the audit only looks for deny terms. When a policy has region rules but
 /// yields no text term, `NoTextTerms` reports how many went unchecked.
@@ -83,7 +86,7 @@ pub fn audit_output(
     for page_index in 0..total {
         let png = fs::read(page_render_path(project_dir, page_index))
             .map_err(AuditOutputError::Read)?;
-        pages.push(engine.recognize(&png)?);
+        pages.push(engine.recognize_readings(&png)?);
         if !on_page(page_index, total) {
             return Err(AuditOutputError::Cancelled);
         }

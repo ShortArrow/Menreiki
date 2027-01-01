@@ -250,7 +250,11 @@ pub fn plan_page_edits(
             }
         }
     }
-    Ok(plans.into_iter().map(suppress_covered_edits).collect())
+    Ok(plans
+        .into_iter()
+        .zip(ocr_pages)
+        .map(|(edits, page)| suppress_covered_edits(edits, page))
+        .collect())
 }
 
 fn rule_label(index: usize, rule: &Rule) -> String {
@@ -281,19 +285,27 @@ fn covers_part_of(rect: &Rect, page: &PageOcr) -> bool {
     on(rect.x, rect.width, page.width) && on(rect.y, rect.height, page.height)
 }
 
+/// The share of an edit that must lie under a larger one to count as wholly
+/// covered. It is a little below 1 because of rounding.
+const ALL_COVERED: f32 = 0.999;
+
 /// Nested matches (犬芝重工業株式会社 and 芝重工業) are reduced to one kept edit to avoid mixed glyph sizes inside a single box.
 /// An edit at least 70% covered by one kept edit of equal or larger area is dropped.
-/// Its part outside that edit is masked if it masked, erased otherwise, and never given a replacement value.
+/// On a turned page the upright boxes of neighbouring rows can overlap, so there the edit is dropped only if the same kept edit also covers at least 70% of it when both are compared as [`PageOcr::level`] gives them.
+/// An edit wholly covered in the picture is dropped even if the levelled boxes cover less.
+/// The part of a dropped edit outside the edit that covers it is masked if the dropped edit masked, erased otherwise, and never given a replacement value.
 /// Leftovers come before every kept edit, and among themselves in the order their edits were dropped (largest area first, equal areas in expansion order).
 /// A leftover can be thinner than a pixel and is still kept.
 /// Expects each rect to come from `bounded_rect`, so all its numbers are finite.
-fn suppress_covered_edits(edits: Vec<PageEdit>) -> Vec<PageEdit> {
+fn suppress_covered_edits(edits: Vec<PageEdit>, page: &PageOcr) -> Vec<PageEdit> {
     let area = |rect: &Rect| rect.width * rect.height;
     let overlap = |a: &Rect, b: &Rect| {
         let width = (a.x + a.width).min(b.x + b.width) - a.x.max(b.x);
         let height = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
         width.max(0.0) * height.max(0.0)
     };
+    let covered_share =
+        |outer: &Rect, inner: &Rect| overlap(outer, inner) / area(inner).max(1.0);
     let mut ordered = edits;
     ordered.sort_by(|a, b| {
         area(&b.rect)
@@ -302,10 +314,12 @@ fn suppress_covered_edits(edits: Vec<PageEdit>) -> Vec<PageEdit> {
     let mut kept: Vec<PageEdit> = Vec::new();
     let mut leftovers: Vec<PageEdit> = Vec::new();
     for edit in ordered {
-        let own = area(&edit.rect).max(1.0);
-        let cover = kept
-            .iter()
-            .find(|previous| overlap(&previous.rect, &edit.rect) / own >= 0.7);
+        let cover = kept.iter().find(|previous| {
+            let in_picture = covered_share(&previous.rect, &edit.rect);
+            in_picture >= ALL_COVERED
+                || in_picture >= 0.7
+                    && covered_share(&page.level(previous.rect), &page.level(edit.rect)) >= 0.7
+        });
         match cover {
             None => kept.push(edit),
             Some(cover) => {
@@ -399,6 +413,7 @@ mod tests {
 
     fn page_with_text(text: &str) -> PageOcr {
         PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 1000,
             lines: vec![OcrLine {
@@ -582,6 +597,7 @@ rules:
         .unwrap();
         let chars = ["犬", "芝", "工", "業", "株", "式", "会", "社"];
         let ocr = vec![PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 1000,
             lines: chars
@@ -625,6 +641,88 @@ rules:
 
         assert_eq!(plans[0].len(), 1, "pinned finding produced no edit");
         assert_eq!(plans[0][0].rect.x, 40.0);
+    }
+
+    #[test]
+    fn a_name_that_shows_below_a_longer_one_is_edited_on_a_turned_page() {
+        let policy = parse_policy(
+            "rules:\n  - match: { category: organization }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+        for (degrees, left) in [(-10.0, 359.0), (0.0, 359.0), (10.0, 501.0)] {
+            let mut page = page_with_text("本文");
+            page.text_angle = degrees;
+            let name = |x: f32, y: f32, width: f32| {
+                let level = Rect { x, y, width, height: 20.0 };
+                let mut finding = email_finding();
+                finding.category = "organization".to_string();
+                finding.rect = level.turned(degrees, (500.0, 500.0));
+                finding
+            };
+            let long = name(200.0, 400.0, 600.0);
+            let below = name(left, 430.0, 140.0);
+            let nested = name(300.0, 400.0, 100.0);
+
+            let plans =
+                plan_page_edits(&policy, &[page], &[vec![long.clone(), below.clone(), nested]])
+                    .unwrap();
+
+            let edited: Vec<Rect> = plans[0].iter().map(|edit| edit.rect).collect();
+            assert_eq!(edited, [long.rect, below.rect], "{degrees} degrees");
+        }
+    }
+
+    /// The boxes edited when every box is a candidate drawn in the picture of a
+    /// page turned by 10 degrees and each rule names the candidates' category.
+    fn edits_of_drawn_boxes(boxes: &[Rect], actions: &[&str]) -> Vec<PageEdit> {
+        let rules: String = actions
+            .iter()
+            .map(|action| {
+                format!("  - match: {{ category: drawn }}\n    action: {{ type: {action} }}\n")
+            })
+            .collect();
+        let policy = parse_policy(&format!("rules:\n{rules}")).unwrap();
+        let mut page = page_with_text("本文");
+        page.text_angle = 10.0;
+        let findings = boxes
+            .iter()
+            .map(|&rect| Finding { category: "drawn".to_string(), rect, ..email_finding() })
+            .collect();
+        plan_page_edits(&policy, &[page], &[findings]).unwrap().remove(0)
+    }
+
+    #[test]
+    fn a_drawn_box_half_covered_in_the_picture_is_edited_on_a_turned_page() {
+        let name = Rect { x: 525.0, y: 578.0, width: 137.0, height: 40.0 };
+        let drawn = Rect { x: 537.7, y: 595.1, width: 168.0, height: 31.0 };
+
+        assert_eq!(edits_of_drawn_boxes(&[name, drawn], &["mask"]).len(), 2);
+    }
+
+    #[test]
+    fn a_drawn_band_still_takes_the_place_of_the_names_inside_it_on_a_turned_page() {
+        let band = Rect { x: 0.0, y: 900.0, width: 1000.0, height: 100.0 };
+        let name = Rect { x: 400.0, y: 930.0, width: 140.0, height: 44.0 };
+
+        let edits = edits_of_drawn_boxes(&[name, band], &["mask", "remove"]);
+
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].rect, band);
+        assert_eq!(edits[0].style, EditStyle::Mask);
+    }
+
+    // PRD 13.1: 「覆う編集の外側に残る当該編集の領域は引き続き処理し、当該編集がマスクなら黒塗りにし」
+    #[test]
+    fn the_part_outside_the_cover_is_masked_on_a_turned_page() {
+        let cover = Rect { x: 400.0, y: 400.0, width: 300.0, height: 120.0 };
+        let name = Rect { x: 590.0, y: 430.0, width: 140.0, height: 60.0 };
+
+        let edits = edits_of_drawn_boxes(&[name, cover], &["mask"]);
+
+        let rects: Vec<Rect> = edits.iter().map(|edit| edit.rect).collect();
+        let outside = Rect { x: 700.0, y: 430.0, width: 30.0, height: 60.0 };
+        assert_eq!(rects, [outside, cover]);
+        assert_eq!(edits[0].style, EditStyle::Mask);
     }
 
     #[test]
@@ -842,6 +940,7 @@ rules:
             }],
         };
         let ocr = PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 1000,
             lines: vec![line("納入元はガンマ電子", 10.0), line("工業とする", 40.0)],
