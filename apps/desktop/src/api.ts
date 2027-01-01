@@ -8,6 +8,7 @@ import type {
   AuditOutcome,
   DictionaryEntry,
   Entity,
+  ImageSize,
   PackInfo,
   PageFindings,
   Policy,
@@ -125,6 +126,7 @@ export function addManualFinding(
   project: string,
   page: number,
   rect: Rect,
+  drawnOn: ImageSize,
   category: string,
   text: string,
 ) {
@@ -132,6 +134,7 @@ export function addManualFinding(
     project,
     page,
     rect,
+    drawnOn,
     category,
     text,
   });

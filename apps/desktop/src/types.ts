@@ -60,6 +60,9 @@ export interface Rect {
   height: number;
 }
 
+/// The width and height of an image in pixels.
+export type ImageSize = [number, number];
+
 export interface Finding {
   category: string;
   text: string;

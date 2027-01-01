@@ -23,14 +23,19 @@ pub enum ManualFindingError {
 /// drew. The coordinates are ground truth, so the finding is pinned there even
 /// when page OCR misread the text and a literal search would miss it.
 ///
-/// A box is only a duplicate when category, text, and rect all match: a
-/// second occurrence of a known text on the same page, or a box drawn to
-/// locate a whole-page (location-unknown) candidate, is a new position the
-/// policy must edit and is therefore stored.
+/// `drawn_on` is the width and height of the image drawn on by the user. If the
+/// saved page image has a different size, the box is moved to the same location
+/// on that image before saving.
+///
+/// A box is a duplicate only when its category, text, moved box, and image size
+/// all match: a second occurrence of a known text on the same page, or a box
+/// drawn to locate a whole-page (location-unknown) candidate, is a new position
+/// the policy must edit and is therefore stored.
 pub fn add_manual_finding(
     project_dir: &Path,
     page: u16,
     rect: Rect,
+    drawn_on: (u32, u32),
     category: &str,
     text: &str,
 ) -> Result<(), ManualFindingError> {
@@ -40,13 +45,7 @@ pub fn add_manual_finding(
     } else {
         Vec::new()
     };
-    let duplicate = findings
-        .iter()
-        .any(|known| known.category == category && known.text == text && known.rect == rect);
-    if duplicate {
-        return Ok(());
-    }
-    findings.push(Finding {
+    let mut finding = Finding {
         category: category.to_string(),
         text: text.to_string(),
         rect,
@@ -54,8 +53,21 @@ pub fn add_manual_finding(
         note: Some(MANUAL_NOTE.to_string()),
         unlocated: false,
         line_break: None,
-        page_size: shown_page_size(project_dir, page),
+        page_size: Some(drawn_on),
+    };
+    if let Some(present) = present_page_size(project_dir, page) {
+        finding = moved_to(finding, present);
+    }
+    let duplicate = findings.iter().any(|known| {
+        known.category == category
+            && known.text == text
+            && known.rect == finding.rect
+            && known.page_size == finding.page_size
     });
+    if duplicate {
+        return Ok(());
+    }
+    findings.push(finding);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(ManualFindingError::Write)?;
     }
@@ -63,6 +75,27 @@ pub fn add_manual_finding(
     fs::write(&path, json).map_err(ManualFindingError::Write)
 }
 
-fn shown_page_size(project_dir: &Path, page: u16) -> Option<(u32, u32)> {
+pub(crate) fn present_page_size(project_dir: &Path, page: u16) -> Option<(u32, u32)> {
     page_image_size(&fs::read(page_image_path(project_dir, page)).ok()?).ok()
+}
+
+/// Scales the box position and dimensions by the width and height ratios from
+/// the recorded size to `size`, then records `size`. It returns findings
+/// without a recorded size unchanged.
+pub(crate) fn moved_to(finding: Finding, size: (u32, u32)) -> Finding {
+    let Some(drawn_on) = finding.page_size else {
+        return finding;
+    };
+    let across = size.0 as f32 / drawn_on.0 as f32;
+    let down = size.1 as f32 / drawn_on.1 as f32;
+    Finding {
+        rect: Rect {
+            x: finding.rect.x * across,
+            y: finding.rect.y * down,
+            width: finding.rect.width * across,
+            height: finding.rect.height * down,
+        },
+        page_size: Some(size),
+        ..finding
+    }
 }

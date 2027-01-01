@@ -1007,10 +1007,11 @@ fn add_manual_finding(
     project: String,
     page: u16,
     rect: menreiki_core::Rect,
+    drawn_on: (u32, u32),
     category: String,
     text: String,
 ) -> Result<(), String> {
-    menreiki_project::add_manual_finding(Path::new(&project), page, rect, &category, &text)
+    menreiki_project::add_manual_finding(Path::new(&project), page, rect, drawn_on, &category, &text)
         .map_err(|error| error.to_string())
 }
 

@@ -73,6 +73,7 @@ import type {
   DictionaryEntry,
   Entity,
   Finding,
+  ImageSize,
   OcrLanguageStatus,
   PageFindings,
   Policy,
@@ -648,6 +649,7 @@ interface DetectedTarget {
   category: string;
   page: number;
   rect: Rect;
+  drawnOn: ImageSize;
 }
 
 const stripWs = (value: string) => value.replace(/[\s　]/g, "");
@@ -1691,8 +1693,6 @@ export default function ReviewView(props: {
       // Any analysis rewrites OCR, which the apply plan reads, so the renders
       // no longer match whatever inputs were applied last.
       setAppliedKey(null);
-      // Its box was drawn on the page images this run replaces.
-      setDetectedTarget(null);
       if ((scope === "all" || scope === "resume") && !pages) {
         setSearchHits(null);
         setAudit(null);
@@ -2327,6 +2327,7 @@ export default function ReviewView(props: {
         project.projectDir,
         target.page,
         target.rect,
+        target.drawnOn,
         group.category,
         group.text,
       );
@@ -2473,7 +2474,7 @@ export default function ReviewView(props: {
 
   // The mode stays active afterwards (like erase/mask), so several spots can
   // be boxed in a row without re-selecting it.
-  function detectRegion(rect: Rect) {
+  function detectRegion(rect: Rect, drawnOn: ImageSize) {
     if (analysisRef.current) return;
     void run(t("review.readingRegion"), async () => {
       // The box is ground truth for both position and extent. Read its text
@@ -2539,6 +2540,7 @@ export default function ReviewView(props: {
         project.projectDir,
         page,
         rect,
+        drawnOn,
         dictionaryCategory,
         text,
       );
@@ -2546,7 +2548,7 @@ export default function ReviewView(props: {
       setSearchHits(
         await searchProject(project.projectDir, text).catch(() => null),
       );
-      offerTarget({ text, category: dictionaryCategory, page, rect });
+      offerTarget({ text, category: dictionaryCategory, page, rect, drawnOn });
     });
   }
 
@@ -3314,9 +3316,9 @@ export default function ReviewView(props: {
                 rulePreview={showRulePreview ? previewByText : null}
                 focusRect={focus?.rect ?? null}
                 focusNonce={focus?.nonce ?? 0}
-                onRegion={(rect) => {
+                onRegion={(rect, drawnOn) => {
                   if (drawMode === "detect") {
-                    if (!analysisRef.current) detectRegion(rect);
+                    if (!analysisRef.current) detectRegion(rect, drawnOn);
                     return;
                   }
                   setRegionRules((current) => [

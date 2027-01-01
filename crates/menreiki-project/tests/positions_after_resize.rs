@@ -39,8 +39,8 @@ fn analyze_at(project: &Path, size: (u32, u32)) {
     detect_pages(project, &[]).unwrap();
 }
 
-fn draw(project: &Path) {
-    add_manual_finding(project, 0, DRAWN, "organization", "SECRET").unwrap();
+fn draw_on(project: &Path, shown: (u32, u32)) {
+    add_manual_finding(project, 0, DRAWN, shown, "organization", "SECRET").unwrap();
 }
 
 /// A project whose only page is 100 pixels wide and carries one hand-drawn box.
@@ -52,7 +52,7 @@ fn boxed_at_100(tmp: &tempfile::TempDir) -> PathBuf {
     fs::create_dir_all(project.join(PAGES_DIR)).unwrap();
     fs::create_dir_all(project.join(OCR_DIR)).unwrap();
     analyze_at(&project, (100, 100));
-    draw(&project);
+    draw_on(&project, (100, 100));
     project
 }
 
@@ -62,7 +62,7 @@ fn the_box(project: &Path) -> Finding {
     findings[0].clone()
 }
 
-// PRD 13.1: 「記録したサイズと異なるサイズのページ画像で検出をやり直した場合」
+// PRD 13.1: 「記録したサイズが保存中のページ画像のサイズと異なる場合は」
 #[test]
 fn a_hand_drawn_box_is_painted_at_the_same_place_of_a_larger_image() {
     for matcher in ["category: organization", "text: SECRET"] {
@@ -126,11 +126,58 @@ fn a_box_belongs_to_the_image_shown_and_not_to_an_older_ocr_result() {
     let project = boxed_at_100(&tmp);
     fs::remove_file(page_findings_path(&project, 0)).unwrap();
     store_image(&project, (200, 200));
-    draw(&project);
+    draw_on(&project, (200, 200));
+    detect_pages(&project, &[]).unwrap();
+    assert_eq!(the_box(&project).rect, DRAWN, "moved to the older OCR result");
 
     analyze_at(&project, (200, 200));
 
     assert_eq!(the_box(&project).rect, DRAWN);
+}
+
+/// The screen can still show an earlier image, such as an old render.
+#[test]
+fn a_box_drawn_on_an_earlier_image_is_stored_at_its_place_on_the_present_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = boxed_at_100(&tmp);
+    fs::remove_file(page_findings_path(&project, 0)).unwrap();
+    store_image(&project, (200, 200));
+
+    draw_on(&project, (100, 100));
+
+    assert_eq!((the_box(&project).rect, the_box(&project).page_size), (DOUBLED, Some((200, 200))));
+}
+
+#[test]
+fn the_same_numbers_on_an_image_of_another_size_are_another_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = boxed_at_100(&tmp);
+    store_image(&project, (200, 200));
+
+    draw_on(&project, (200, 200));
+    detect_pages(&project, &[]).unwrap();
+
+    let findings = load_findings(&project).unwrap().remove(0).findings;
+    let rects: Vec<Rect> = findings.iter().map(|finding| finding.rect).collect();
+    assert_eq!(rects, [DOUBLED, DRAWN]);
+}
+
+#[test]
+fn each_page_uses_the_size_of_its_own_image() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = boxed_at_100(&tmp);
+    for (from, to) in [
+        (page_image_path(&project, 0), page_image_path(&project, 1)),
+        (page_ocr_path(&project, 0), page_ocr_path(&project, 1)),
+        (page_findings_path(&project, 0), page_findings_path(&project, 1)),
+    ] {
+        fs::copy(from, to).unwrap();
+    }
+
+    analyze_at(&project, (200, 200));
+
+    let pages = load_findings(&project).unwrap();
+    assert_eq!((pages[0].findings[0].rect, pages[1].findings[0].rect), (DOUBLED, DRAWN));
 }
 
 /// Projects made before the size was recorded keep opening and applying.

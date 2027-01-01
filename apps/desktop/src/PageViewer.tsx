@@ -2,7 +2,7 @@ import { Minus, Plus } from "./icons";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { pageImageUrl } from "./api";
 import { useI18n } from "./i18n";
-import { EMPTY_REPLACEMENT, type Finding, type Rect } from "./types";
+import { EMPTY_REPLACEMENT, type Finding, type ImageSize, type Rect } from "./types";
 
 export type DrawMode = "none" | "erase" | "mask" | "detect";
 
@@ -45,7 +45,7 @@ export default function PageViewer(props: {
   > | null;
   focusRect: Rect | null;
   focusNonce: number;
-  onRegion: (rect: Rect) => void;
+  onRegion: (rect: Rect, drawnOn: ImageSize) => void;
   /// Clicking a region rule's rect (outside drawing modes) — non-destructive:
   /// reveals the matching rule entry in the side pane. Deletion happens only
   /// from the side pane, where it can be undone.
@@ -241,10 +241,10 @@ export default function PageViewer(props: {
   }
 
   function onPointerUp() {
-    if (!drag) return;
+    if (!drag || !size) return;
     const rect = normalized(drag.start, drag.current);
     setDrag(null);
-    if (rect.width > 4 && rect.height > 4) props.onRegion(rect);
+    if (rect.width > 4 && rect.height > 4) props.onRegion(rect, [size.w, size.h]);
   }
 
   const dragRect = drag ? normalized(drag.start, drag.current) : null;
