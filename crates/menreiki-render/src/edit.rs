@@ -181,6 +181,23 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_that_starts_before_the_page_still_paints_the_part_on_it() {
+        let png = red_png(50, 50);
+        for (x, y) in [(-10.0, 20.0), (20.0, -10.0)] {
+            let edits = [PageEdit {
+                rect: rect(x, y, 20.0, 20.0),
+                style: EditStyle::Erase,
+            }];
+
+            let out = decode(&apply_edits(&png, &edits, None).unwrap());
+
+            let painted = out.pixels().filter(|pixel| **pixel == PAPER_WHITE).count();
+            assert_eq!(painted, 10 * 20, "box at {x}, {y}");
+            assert_eq!(*out.get_pixel(x.max(0.0) as u32, y.max(0.0) as u32), PAPER_WHITE);
+        }
+    }
+
+    #[test]
     fn replace_text_without_font_is_an_error() {
         let png = red_png(50, 50);
         let edits = [PageEdit {

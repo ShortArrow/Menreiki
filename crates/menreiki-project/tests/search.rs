@@ -7,6 +7,7 @@ use menreiki_project::{import, page_ocr_path, search_text, OCR_DIR};
 
 fn page_with_line(text: &str) -> PageOcr {
     PageOcr {
+        text_angle: 0.0,
         width: 1000,
         height: 1000,
         lines: vec![OcrLine {

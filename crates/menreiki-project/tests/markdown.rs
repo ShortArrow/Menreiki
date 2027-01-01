@@ -27,6 +27,7 @@ fn line_at(text: &str, y: f32, height: f32) -> OcrLine {
 #[test]
 fn markdown_reconstructs_headings_paragraphs_and_bullets() {
     let page = PageOcr {
+        text_angle: 0.0,
         width: 1000,
         height: 1000,
         lines: vec![
@@ -52,6 +53,7 @@ fn markdown_reconstructs_headings_paragraphs_and_bullets() {
 #[test]
 fn markdown_numbers_every_page() {
     let page = |text: &str| PageOcr {
+        text_angle: 0.0,
         width: 100,
         height: 100,
         lines: vec![line_at(text, 10.0, 10.0)],
@@ -70,6 +72,7 @@ struct EchoOcr;
 impl OcrEngine for EchoOcr {
     fn recognize(&self, png: &[u8]) -> Result<PageOcr, OcrError> {
         Ok(PageOcr {
+            text_angle: 0.0,
             width: 100,
             height: 100,
             lines: vec![line_at(&String::from_utf8_lossy(png), 10.0, 10.0)],
@@ -94,4 +97,30 @@ fn export_markdown_reads_transformed_pages_not_originals() {
     let markdown = fs::read_to_string(output).unwrap();
     assert!(markdown.contains("sanitized page"));
     assert!(!markdown.contains("original secret page"));
+}
+
+#[test]
+fn a_turned_page_keeps_its_paragraphs_and_headings() {
+    let page = |degrees: f32| {
+        let row = |text: &str, y: f32, width: f32, height: f32| OcrLine {
+            text: text.to_string(),
+            words: vec![Span {
+                text: text.to_string(),
+                rect: Rect { x: 100.0, y, width, height }.turned(degrees, (500.0, 500.0)),
+            }],
+        };
+        PageOcr {
+            text_angle: degrees,
+            width: 1000,
+            height: 1000,
+            lines: vec![
+                row("見出し", 100.0, 200.0, 40.0),
+                row("一行目", 200.0, 800.0, 20.0),
+                row("二行目", 230.0, 800.0, 20.0),
+                row("次の段落", 300.0, 100.0, 20.0),
+            ],
+        }
+    };
+
+    assert_eq!(render_markdown(&[page(10.0)]), render_markdown(&[page(0.0)]));
 }

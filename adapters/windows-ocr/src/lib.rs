@@ -5,6 +5,8 @@
 //! `MaxImageDimension` pixels; larger pages are downscaled before
 //! recognition and the resulting coordinates are scaled back to the
 //! original image, so callers always receive original-image coordinates.
+//! Boxes of text that the Windows OCR engine reports as turned are turned
+//! back onto the picture and may reach past its edges.
 
 mod kana_size;
 
@@ -14,7 +16,7 @@ use menreiki_ocr::{OcrEngine, OcrError};
 use windows::core::HSTRING;
 use windows::Globalization::Language;
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
-use windows::Media::Ocr::OcrEngine as NativeOcrEngine;
+use windows::Media::Ocr::{OcrEngine as NativeOcrEngine, OcrResult};
 use windows::Storage::Streams::DataWriter;
 
 /// OCR engine backed by the Windows.Media.Ocr recognizer for one language.
@@ -96,17 +98,21 @@ impl WindowsOcrEngine {
             decoded
         };
 
-        let lines = self
+        let (mut lines, text_angle) = self
             .recognize_bitmap(&ocr_input)
             .map_err(|error| OcrError::Recognition(error.to_string()))?;
+        if scale < 1.0 {
+            map_rects(&mut lines, |rect| rescaled(rect, 1.0 / scale));
+        }
         Ok(PageOcr {
+            text_angle,
             width,
             height,
-            lines: rescale_lines(lines, 1.0 / scale),
+            lines,
         })
     }
 
-    fn recognize_bitmap(&self, rgba: &image::RgbaImage) -> windows::core::Result<Vec<OcrLine>> {
+    fn recognize_bitmap(&self, rgba: &image::RgbaImage) -> windows::core::Result<(Vec<OcrLine>, f32)> {
         let bitmap = software_bitmap_from_rgba(rgba)?;
         let result = self.engine.RecognizeAsync(&bitmap)?.get()?;
 
@@ -130,14 +136,26 @@ impl WindowsOcrEngine {
                 words,
             });
         }
-        Ok(lines)
+        let angle = text_angle(&result)? as f32;
+        let centre = (rgba.width() as f32 / 2.0, rgba.height() as f32 / 2.0);
+        map_rects(&mut lines, |rect| rect.turned(angle, centre));
+        Ok((lines, angle))
     }
 }
 
 fn with_printed_kana_sizes(mut page: PageOcr) -> PageOcr {
-    for line in &mut page.lines {
-        kana_size::restore_kana_size(&mut line.words);
-        line.text = compose_line_text(&line.words);
+    let level: Vec<Vec<Span>> =
+        page.lines.iter().map(|line| page.level_words(&line.words)).collect();
+    for (line, as_read) in page.lines.iter_mut().zip(level) {
+        let mut words = as_read.clone();
+        kana_size::restore_kana_size(&mut words);
+        if words == as_read {
+            continue;
+        }
+        line.text = compose_line_text(&words);
+        for (word, sized) in line.words.iter_mut().zip(words) {
+            word.text = sized.text;
+        }
     }
     page
 }
@@ -167,34 +185,76 @@ fn fit_scale(width: u32, height: u32, max_dimension: u32) -> f32 {
     (max_dimension as f32 / largest).min(1.0)
 }
 
-fn rescale_lines(lines: Vec<OcrLine>, factor: f32) -> Vec<OcrLine> {
-    if factor == 1.0 {
-        return lines;
+fn map_rects(lines: &mut [OcrLine], to: impl Fn(Rect) -> Rect) {
+    for word in lines.iter_mut().flat_map(|line| &mut line.words) {
+        word.rect = to(word.rect);
     }
-    lines
-        .into_iter()
-        .map(|line| OcrLine {
-            text: line.text,
-            words: line
-                .words
-                .into_iter()
-                .map(|word| Span {
-                    text: word.text,
-                    rect: Rect {
-                        x: word.rect.x * factor,
-                        y: word.rect.y * factor,
-                        width: word.rect.width * factor,
-                        height: word.rect.height * factor,
-                    },
-                })
-                .collect(),
-        })
-        .collect()
+}
+
+fn rescaled(rect: Rect, factor: f32) -> Rect {
+    Rect {
+        x: rect.x * factor,
+        y: rect.y * factor,
+        width: rect.width * factor,
+        height: rect.height * factor,
+    }
+}
+
+/// Returns the clockwise turn Windows OCR reports for the text in degrees, or
+/// zero when it could not detect one.
+fn text_angle(result: &OcrResult) -> windows::core::Result<f64> {
+    match result.TextAngle() {
+        Ok(angle) => angle.Value(),
+        Err(error) if error.code().is_ok() => Ok(0.0),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fit_scale;
+    use super::{fit_scale, with_printed_kana_sizes};
+    use menreiki_core::{OcrLine, PageOcr, Rect, Span};
+
+    #[test]
+    fn kana_sizes_of_a_turned_page_are_read_as_on_the_level_page() {
+        // What Windows OCR returned for the printed line 納入元はアルファです. The
+        // gaps beside the small ァ are wide enough to count as spaces.
+        let boxes = [
+            ("納", 308.0, 202.0, 34.0, 34.0),
+            ("入", 348.0, 204.0, 33.0, 32.0),
+            ("元", 387.0, 204.0, 33.0, 31.0),
+            ("は", 428.0, 203.0, 32.0, 32.0),
+            ("ア", 466.0, 206.0, 31.0, 29.0),
+            ("ル", 504.0, 206.0, 34.0, 28.0),
+            ("フ", 547.0, 207.0, 27.0, 27.0),
+            ("ア", 586.0, 212.0, 26.0, 24.0),
+            ("で", 623.0, 206.0, 31.0, 28.0),
+            ("す", 661.0, 202.0, 33.0, 34.0),
+        ];
+        for degrees in [-20.0, -3.0, 0.0, 3.0, 20.0] {
+            let words: Vec<Span> = boxes
+                .iter()
+                .map(|&(text, x, y, width, height)| Span {
+                    text: text.to_string(),
+                    rect: Rect { x, y, width, height }.turned(degrees, (1240.0, 1754.0)),
+                })
+                .collect();
+            let boxes_before: Vec<Rect> = words.iter().map(|word| word.rect).collect();
+            let page = PageOcr {
+                text_angle: degrees,
+                width: 2480,
+                height: 3508,
+                lines: vec![OcrLine { text: "納入元はアルフアです".to_string(), words }],
+            };
+
+            let corrected = with_printed_kana_sizes(page);
+
+            assert_eq!(corrected.lines[0].text, "納入元はアルフ ァ です", "{degrees} degrees");
+            let boxes_after: Vec<Rect> =
+                corrected.lines[0].words.iter().map(|word| word.rect).collect();
+            assert_eq!(boxes_after, boxes_before);
+        }
+    }
 
     #[test]
     fn keeps_small_images_unscaled() {

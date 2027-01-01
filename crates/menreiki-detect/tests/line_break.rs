@@ -26,6 +26,7 @@ fn line(text: &str, x: f32, y: f32, width: f32, height: f32) -> OcrLine {
 
 fn page(lines: Vec<OcrLine>) -> PageOcr {
     PageOcr {
+        text_angle: 0.0,
         width: 1000,
         height: 1000,
         lines,
@@ -55,6 +56,121 @@ fn a_japanese_name_split_across_a_line_break_is_found_in_both_lines() {
 
     assert_eq!(rows(&findings), vec![10.0, 40.0]);
     assert!(findings.iter().all(|finding| finding.text == "ガンマ電子工業"));
+}
+
+/// One box per letter, 40 px letters, on a page of 3000 px turned clockwise.
+fn turned_line(text: &str, x: f32, y: f32, degrees: f32) -> OcrLine {
+    let words = text.chars().enumerate().map(|(index, letter)| {
+        let level = Rect { x: x + index as f32 * 40.0, y, width: 40.0, height: 40.0 };
+        Span { text: letter.to_string(), rect: level.turned(degrees, (1500.0, 1500.0)) }
+    });
+    OcrLine { text: text.to_string(), words: words.collect() }
+}
+
+fn turned_wrap(degrees: f32, pitch: f32) -> PageOcr {
+    let filler = "あ".repeat(35);
+    PageOcr {
+        text_angle: degrees,
+        width: 3000,
+        height: 3000,
+        lines: vec![
+            turned_line(&format!("{filler}ガンマ電子"), 200.0, 1000.0, degrees),
+            turned_line(&format!("工業{filler}"), 200.0, 1000.0 + pitch, degrees),
+        ],
+    }
+}
+
+#[test]
+fn a_name_split_across_a_line_break_is_found_on_a_turned_page() {
+    for degrees in [-30.0, -3.2, 0.0, 3.2, 30.0] {
+        let findings = detect_page(&turned_wrap(degrees, 60.0), &[literal(GAMMA)]);
+
+        assert_eq!(findings.len(), 2, "{degrees} degrees");
+    }
+}
+
+#[test]
+fn a_name_split_between_lines_of_two_words_is_found_on_a_turned_page() {
+    let word = |text: &str, x: f32, y: f32, width: f32| {
+        let level = Rect { x, y, width, height: 40.0 };
+        let rect = level.turned(10.0, (1500.0, 1500.0));
+        line(text, rect.x, rect.y, rect.width, rect.height)
+    };
+    let mut first = word("manufactured", 200.0, 1000.0, 620.0);
+    first.words.push(word("ガンマ電子", 840.0, 1000.0, 620.0).words[0].clone());
+    first.text = "manufactured ガンマ電子".to_string();
+    let mut ocr = turned_wrap(10.0, 60.0);
+    ocr.lines = vec![first, word("工業", 200.0, 1060.0, 200.0)];
+
+    assert_eq!(detect_page(&ocr, &[literal(GAMMA)]).len(), 2);
+}
+
+#[test]
+fn distant_lines_of_a_turned_page_are_not_joined() {
+    for degrees in [-30.0, -3.2, 0.0, 3.2, 30.0] {
+        let findings = detect_page(&turned_wrap(degrees, 100.0), &[literal(GAMMA)]);
+
+        assert!(findings.is_empty(), "{degrees} degrees");
+    }
+}
+
+#[test]
+fn a_match_inside_a_long_word_takes_the_whole_word_on_a_turned_page() {
+    let level = Rect { x: 1000.0, y: 1000.0, width: 600.0, height: 40.0 };
+    let word = level.turned(10.0, (1500.0, 1500.0));
+    let text = "taro.gamma.denshi@example.com";
+    let ocr = PageOcr {
+        text_angle: 10.0,
+        width: 3000,
+        height: 3000,
+        lines: vec![line(text, word.x, word.y, word.width, word.height)],
+    };
+
+    let findings = detect_page(&ocr, &[literal("gamma.denshi")]);
+
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].rect, word);
+}
+
+#[test]
+fn a_short_match_inside_a_long_word_is_kept() {
+    for degrees in [0.0, 10.0] {
+        let level = Rect { x: 1000.0, y: 1000.0, width: 468.0, height: 38.0 };
+        let word = level.turned(degrees, (1500.0, 1500.0));
+        let ocr = PageOcr {
+            text_angle: degrees,
+            width: 3000,
+            height: 3000,
+            lines: vec![line("XK-GAMMADENSHI-2000", word.x, word.y, word.width, word.height)],
+        };
+
+        let findings = detect_page(&ocr, &[literal("XK")]);
+
+        assert_eq!(findings.len(), 1, "{degrees} degrees");
+        assert_eq!(findings[0].rect, word);
+    }
+}
+
+#[test]
+fn a_match_along_a_steeply_turned_line_is_kept() {
+    let text = "あ".repeat(80);
+    let ocr = PageOcr {
+        text_angle: 40.0,
+        width: 3000,
+        height: 3000,
+        lines: vec![turned_line(&text, -100.0, 1480.0, 40.0)],
+    };
+
+    assert_eq!(detect_page(&ocr, &[literal(&text)]).len(), 1);
+}
+
+#[test]
+fn a_box_stretched_to_a_distant_word_is_dropped_on_a_turned_page() {
+    let mut stretched = turned_line("矢印", 300.0, 1480.0, 20.0);
+    stretched.words[1] = turned_line("印", 1300.0, 1480.0, 20.0).words[0].clone();
+    let ocr = PageOcr { text_angle: 20.0, width: 3000, height: 3000, lines: vec![stretched] };
+
+    assert_eq!(detect_page(&ocr, &[literal("矢印")]).len(), 0);
 }
 
 #[test]
