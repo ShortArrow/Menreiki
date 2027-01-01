@@ -133,6 +133,25 @@ fn a_match_inside_a_long_word_takes_the_whole_word_on_a_turned_page() {
 }
 
 #[test]
+fn a_short_match_inside_a_long_word_is_kept() {
+    for degrees in [0.0, 10.0] {
+        let level = Rect { x: 1000.0, y: 1000.0, width: 468.0, height: 38.0 };
+        let word = level.turned(degrees, (1500.0, 1500.0));
+        let ocr = PageOcr {
+            text_angle: degrees,
+            width: 3000,
+            height: 3000,
+            lines: vec![line("XK-GAMMADENSHI-2000", word.x, word.y, word.width, word.height)],
+        };
+
+        let findings = detect_page(&ocr, &[literal("XK")]);
+
+        assert_eq!(findings.len(), 1, "{degrees} degrees");
+        assert_eq!(findings[0].rect, word);
+    }
+}
+
+#[test]
 fn a_match_along_a_steeply_turned_line_is_kept() {
     let text = "あ".repeat(80);
     let ocr = PageOcr {

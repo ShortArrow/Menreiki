@@ -187,7 +187,11 @@ pub fn detect_page(page: &PageOcr, rules: &[RegexRule]) -> Vec<Finding> {
                     .unwrap_or(EMPTY_RECT);
                 let line_height = level_line.map_or(level.height, |line| line.height);
                 if covers_most_of_page(&level, page)
-                    || rect_too_wide_for_text(&level, reported.as_str(), line_height)
+                    || rect_too_wide_for_text(
+                        &level,
+                        text_of_words_in(reported.range(), &level_words, &line.text),
+                        line_height,
+                    )
                 {
                     continue;
                 }
@@ -510,6 +514,23 @@ fn rect_for_range(matched: Range<usize>, words: &[(Range<usize>, Rect)]) -> Opti
         .filter(|(range, _)| range.start < matched.end && matched.start < range.end)
         .map(|(_, rect)| *rect);
     union_rects(overlapping)
+}
+
+/// Returns the text of every word touched by the match, from the start of the
+/// first to the end of the last, or the matched text when no words are touched.
+fn text_of_words_in<'a>(
+    matched: Range<usize>,
+    words: &[(Range<usize>, Rect)],
+    line_text: &'a str,
+) -> &'a str {
+    let (start, end) = words
+        .iter()
+        .map(|(range, _)| range)
+        .filter(|range| range.start < matched.end && matched.start < range.end)
+        .fold((matched.start, matched.end), |(start, end), range| {
+            (start.min(range.start), end.max(range.end))
+        });
+    &line_text[start..end]
 }
 
 fn union_rects(mut rects: impl Iterator<Item = Rect>) -> Option<Rect> {
