@@ -15,6 +15,7 @@ fn manual_findings_survive_re_detection() {
     let dir = tmp.path();
     fs::create_dir_all(page_ocr_path(dir, 0).parent().unwrap()).unwrap();
     let ocr = PageOcr {
+        text_angle: 0.0,
         width: 100,
         height: 100,
         lines: vec![],
@@ -93,6 +94,7 @@ fn project_with_findings(existing: &[Finding]) -> (tempfile::TempDir, PageOcr) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let ocr = PageOcr {
+        text_angle: 0.0,
         width: 1000,
         height: 800,
         lines: vec![],

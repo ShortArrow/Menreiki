@@ -160,6 +160,8 @@ pub fn detect_page(page: &PageOcr, rules: &[RegexRule]) -> Vec<Finding> {
     for line in &page.lines {
         let words = locate_words(&line.text, &line.words);
         let line_rect = union_rects(words.iter().map(|(_, rect)| *rect));
+        let level_words = locate_words(&line.text, &page.level_words(&line.words));
+        let level_line = union_rects(level_words.iter().map(|(_, rect)| *rect));
         for rule in rules {
             for captures in rule.pattern.captures_iter(&line.text) {
                 let Some(reported) = captures
@@ -180,9 +182,12 @@ pub fn detect_page(page: &PageOcr, rules: &[RegexRule]) -> Vec<Finding> {
                 // Drop rects that can only be word-mapping artifacts: a span
                 // covering most of the page, or a box far wider than its text
                 // needs (a thin band stretched along an arrow in a diagram).
-                let line_height = line_rect.map_or(rect.height, |line| line.height);
-                if covers_most_of_page(&rect, page)
-                    || rect_too_wide_for_text(&rect, reported.as_str(), line_height)
+                let level = rect_for_range(reported.range(), &level_words)
+                    .or(level_line)
+                    .unwrap_or(EMPTY_RECT);
+                let line_height = level_line.map_or(level.height, |line| line.height);
+                if covers_most_of_page(&level, page)
+                    || rect_too_wide_for_text(&level, reported.as_str(), line_height)
                 {
                     continue;
                 }
@@ -217,11 +222,17 @@ fn detect_across_break(
     let (Some(above), Some(below)) = (line_box(first), line_box(second)) else {
         return findings;
     };
-    if !continues_below(&above, &below) {
+    let (Some(level_above), Some(level_below)) = (level_box(page, first), level_box(page, second))
+    else {
+        return findings;
+    };
+    if !continues_below(&level_above, &level_below) {
         return findings;
     }
     let first_words = locate_words(&first.text, &first.words);
     let second_words = locate_words(&second.text, &second.words);
+    let first_level = locate_words(&first.text, &page.level_words(&first.words));
+    let second_level = locate_words(&second.text, &page.level_words(&second.words));
     let mut seen = HashSet::new();
     for rule in rules.iter().filter(|rule| rule.joins_lines) {
         for kept in joined_heads(&first.text, &second.text) {
@@ -252,18 +263,26 @@ fn detect_across_break(
                     (reported.start()..first.text.len(), &first_words, above, LineBreakPart::Head),
                     (0..reported.end() - kept, &second_words, below, LineBreakPart::Tail),
                 ];
-                let texts = [&first.text, &second.text];
+                let levels = [
+                    (&first.text, &first_level, level_above),
+                    (&second.text, &second_level, level_below),
+                ];
                 let pair_start = findings.len();
-                for ((range, words, line_rect, side), text) in parts.into_iter().zip(texts) {
+                for ((range, words, line_rect, side), (text, level_words, level_line)) in
+                    parts.into_iter().zip(levels)
+                {
                     let part = &text[range.clone()];
+                    let mut level =
+                        rect_for_range(range.clone(), level_words).unwrap_or(level_line);
                     let mut rect = rect_for_range(range, words).unwrap_or(line_rect);
                     // A part too wide for its text is masked by its whole line
                     // instead of dropped: dropping it would leave half the
                     // term readable, and the audit would not see that half.
-                    if rect_too_wide_for_text(&rect, part, line_rect.height) {
+                    if rect_too_wide_for_text(&level, part, level_line.height) {
                         rect = line_rect;
+                        level = level_line;
                     }
-                    if covers_most_of_page(&rect, page) {
+                    if covers_most_of_page(&level, page) {
                         continue;
                     }
                     findings.push(Finding {
@@ -309,6 +328,12 @@ fn is_dash_like(character: char) -> bool {
 /// The union of a line's word boxes, or `None` for a line without any.
 fn line_box(line: &OcrLine) -> Option<Rect> {
     union_rects(line.words.iter().map(|word| word.rect))
+}
+
+/// Returns the box around a line's words as [`PageOcr::level`] gives it, or
+/// `None` for a line without words.
+fn level_box(page: &PageOcr, line: &OcrLine) -> Option<Rect> {
+    union_rects(line.words.iter().map(|word| page.level(word.rect)))
 }
 
 /// Whether `below` reads as the next line of the same paragraph and column
@@ -370,7 +395,7 @@ fn is_numeric_boilerplate(text: &str) -> bool {
 /// ignored when comparing text, so "Page 1" and "Page 2" group together.
 /// Returns one findings list per page, ordered top to bottom.
 pub fn detect_repeated_lines(pages: &[PageOcr]) -> Vec<Vec<Finding>> {
-    let mut groups: HashMap<(String, u32), Vec<(usize, Rect, String)>> = HashMap::new();
+    let mut groups: HashMap<(String, u32), Vec<(usize, Rect, Rect, String)>> = HashMap::new();
     for (page_index, page) in pages.iter().enumerate() {
         if page.height == 0 {
             continue;
@@ -383,11 +408,12 @@ pub fn detect_repeated_lines(pages: &[PageOcr]) -> Vec<Vec<Finding>> {
             if normalized.is_empty() {
                 continue;
             }
-            let band = (vertical_center(&rect, page.height) * 50.0) as u32;
+            let level = level_box(page, line).unwrap_or(rect);
+            let band = (vertical_center(&level, page.height) * 50.0) as u32;
             groups
                 .entry((normalized, band))
                 .or_default()
-                .push((page_index, rect, line.text.clone()));
+                .push((page_index, rect, level, line.text.clone()));
         }
     }
 
@@ -396,16 +422,16 @@ pub fn detect_repeated_lines(pages: &[PageOcr]) -> Vec<Vec<Finding>> {
     for occurrences in groups.into_values() {
         let distinct_pages: HashSet<usize> = occurrences
             .iter()
-            .map(|(page_index, _, _)| *page_index)
+            .map(|(page_index, ..)| *page_index)
             .collect();
         if distinct_pages.len() < required_pages {
             continue;
         }
-        for (page_index, rect, text) in occurrences {
-            if covers_most_of_page(&rect, &pages[page_index]) || is_numeric_boilerplate(&text) {
+        for (page_index, rect, level, text) in occurrences {
+            if covers_most_of_page(&level, &pages[page_index]) || is_numeric_boilerplate(&text) {
                 continue;
             }
-            let center = vertical_center(&rect, pages[page_index].height);
+            let center = vertical_center(&level, pages[page_index].height);
             let category = if center < 0.2 {
                 "header"
             } else if center > 0.8 {
@@ -522,6 +548,7 @@ mod tests {
 
     fn page(texts: &[&str]) -> PageOcr {
         PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 100,
             lines: texts.iter().map(|text| line(text)).collect(),
@@ -542,6 +569,7 @@ mod tests {
             }],
         };
         PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 1000,
             lines: vec![make_line(body, 400.0), make_line(footer, footer_y)],
@@ -561,6 +589,28 @@ mod tests {
         assert_eq!(findings[0].text, "taro@example.com");
         assert_eq!(findings[0].detector, "regex");
         assert_eq!(findings[0].rect, page.lines[0].words[1].rect);
+    }
+
+    #[test]
+    fn a_footer_repeats_on_pages_turned_differently() {
+        let pages: Vec<PageOcr> = [0.0, 10.0, -10.0]
+            .iter()
+            .map(|&degrees| {
+                let mut page = footer_page("body", "Confidential", 955.0);
+                page.text_angle = degrees;
+                let centre = (page.width as f32 / 2.0, page.height as f32 / 2.0);
+                for word in page.lines.iter_mut().flat_map(|line| &mut line.words) {
+                    word.rect = word.rect.turned(degrees, centre);
+                }
+                page
+            })
+            .collect();
+
+        let findings = detect_repeated_lines(&pages);
+
+        for page in findings {
+            assert!(page.iter().any(|f| f.category == "footer" && f.text == "Confidential"));
+        }
     }
 
     #[test]
@@ -609,6 +659,7 @@ mod tests {
         // Two words that (mis)map to opposite corners would union into a
         // page-spanning rect — the whole-page-tint bug. Drop it.
         let page = PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 1000,
             lines: vec![OcrLine {
@@ -636,6 +687,7 @@ mod tests {
         // "abcd" mapped to a box far wider than four characters need (stretched
         // along a diagram arrow). Drop it.
         let page = PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 1000,
             lines: vec![OcrLine {
@@ -654,6 +706,7 @@ mod tests {
     #[test]
     fn page_numbers_are_not_repeated_line_candidates() {
         let make = |text: &str| PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 1000,
             lines: vec![OcrLine {
@@ -803,6 +856,7 @@ mod tests {
 
     fn one_line_page(text: &str, rect: Rect) -> PageOcr {
         PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 1000,
             lines: vec![OcrLine {
@@ -818,6 +872,7 @@ mod tests {
     #[test]
     fn a_match_on_a_page_of_unknown_size_is_kept() {
         let page = PageOcr {
+            text_angle: 0.0,
             width: 0,
             height: 0,
             ..page(&["Contact: taro@example.com today"])
@@ -846,6 +901,7 @@ mod tests {
             rect: Rect { x, y: 10.0, width: 20.0, height: 20.0 },
         };
         let page = PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 100,
             lines: vec![OcrLine {
@@ -897,6 +953,7 @@ mod tests {
         let tall_top = Rect { x: 100.0, y: 110.0, width: 300.0, height: 200.0 };
         let tall_bottom = Rect { x: 500.0, y: 600.0, width: 300.0, height: 300.0 };
         let make = || PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 1000,
             lines: vec![

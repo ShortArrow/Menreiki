@@ -927,7 +927,7 @@ fn text_in_region(
         .filter(|word| rects_overlap(&word.rect, &rect))
         .cloned()
         .collect();
-    Ok(menreiki_core::reading_order_text(&hits))
+    Ok(menreiki_core::reading_order_text(ocr, &hits))
 }
 
 fn rects_overlap(a: &menreiki_core::Rect, b: &menreiki_core::Rect) -> bool {
@@ -992,7 +992,7 @@ async fn read_region(
             .iter()
             .flat_map(|line| line.words.iter().cloned())
             .collect();
-        Ok(menreiki_core::reading_order_text(&words))
+        Ok(menreiki_core::reading_order_text(&recognized, &words))
     })
     .await
     .map_err(|error| error.to_string())?

@@ -265,6 +265,7 @@ mod tests {
 
     fn page(texts: &[&str]) -> PageOcr {
         PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 100,
             lines: texts.iter().map(|text| line(text)).collect(),
@@ -307,6 +308,7 @@ mod tests {
             }
         }
         let page = PageOcr {
+            text_angle: 0.0,
             width: 300,
             height: 400,
             lines,
@@ -453,6 +455,7 @@ mod tests {
             })
             .collect();
         let page = PageOcr {
+            text_angle: 0.0,
             width: 800,
             height: 1000,
             lines,

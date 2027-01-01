@@ -46,6 +46,7 @@ impl OcrEngine for FixedTextOcr {
         self.calls.set(index + 1);
         let text = self.per_page[index].clone();
         Ok(PageOcr {
+            text_angle: 0.0,
             width: 100,
             height: 100,
             lines: vec![OcrLine {

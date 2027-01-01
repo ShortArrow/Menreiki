@@ -70,6 +70,7 @@ fn given_a_second_apply_that_stopped_part_way_when_exporting_then_it_refuses() {
     let project_dir = tmp.path().join("spec.menreiki");
     import(&input, &project_dir, &support::AnyDocument).unwrap();
     let empty_page = menreiki_core::PageOcr {
+        text_angle: 0.0,
         width: 10,
         height: 10,
         lines: vec![],

@@ -17,6 +17,7 @@ fn project_with_ocr(tmp: &tempfile::TempDir, page_texts: &[&str]) -> std::path::
     fs::create_dir_all(project_dir.join(OCR_DIR)).unwrap();
     for (index, text) in page_texts.iter().enumerate() {
         let page = PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 100,
             lines: vec![OcrLine {

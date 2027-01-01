@@ -5,6 +5,8 @@
 //! `MaxImageDimension` pixels; larger pages are downscaled before
 //! recognition and the resulting coordinates are scaled back to the
 //! original image, so callers always receive original-image coordinates.
+//! Boxes of text that the Windows OCR engine reports as turned are turned
+//! back onto the picture and may reach past its edges.
 
 use image::imageops::FilterType;
 use menreiki_core::{compose_line_text, OcrLine, PageOcr, Rect, Span};
@@ -12,7 +14,7 @@ use menreiki_ocr::{OcrEngine, OcrError};
 use windows::core::HSTRING;
 use windows::Globalization::Language;
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
-use windows::Media::Ocr::OcrEngine as NativeOcrEngine;
+use windows::Media::Ocr::{OcrEngine as NativeOcrEngine, OcrResult};
 use windows::Storage::Streams::DataWriter;
 
 /// OCR engine backed by the Windows.Media.Ocr recognizer for one language.
@@ -77,19 +79,23 @@ impl OcrEngine for WindowsOcrEngine {
             decoded
         };
 
-        let lines = self
+        let (mut lines, text_angle) = self
             .recognize_bitmap(&ocr_input)
             .map_err(|error| OcrError::Recognition(error.to_string()))?;
+        if scale < 1.0 {
+            map_rects(&mut lines, |rect| rescaled(rect, 1.0 / scale));
+        }
         Ok(PageOcr {
+            text_angle,
             width,
             height,
-            lines: rescale_lines(lines, 1.0 / scale),
+            lines,
         })
     }
 }
 
 impl WindowsOcrEngine {
-    fn recognize_bitmap(&self, rgba: &image::RgbaImage) -> windows::core::Result<Vec<OcrLine>> {
+    fn recognize_bitmap(&self, rgba: &image::RgbaImage) -> windows::core::Result<(Vec<OcrLine>, f32)> {
         let bitmap = software_bitmap_from_rgba(rgba)?;
         let result = self.engine.RecognizeAsync(&bitmap)?.get()?;
 
@@ -113,7 +119,10 @@ impl WindowsOcrEngine {
                 words,
             });
         }
-        Ok(lines)
+        let angle = text_angle(&result)? as f32;
+        let centre = (rgba.width() as f32 / 2.0, rgba.height() as f32 / 2.0);
+        map_rects(&mut lines, |rect| rect.turned(angle, centre));
+        Ok((lines, angle))
     }
 }
 
@@ -142,29 +151,29 @@ fn fit_scale(width: u32, height: u32, max_dimension: u32) -> f32 {
     (max_dimension as f32 / largest).min(1.0)
 }
 
-fn rescale_lines(lines: Vec<OcrLine>, factor: f32) -> Vec<OcrLine> {
-    if factor == 1.0 {
-        return lines;
+fn map_rects(lines: &mut [OcrLine], to: impl Fn(Rect) -> Rect) {
+    for word in lines.iter_mut().flat_map(|line| &mut line.words) {
+        word.rect = to(word.rect);
     }
-    lines
-        .into_iter()
-        .map(|line| OcrLine {
-            text: line.text,
-            words: line
-                .words
-                .into_iter()
-                .map(|word| Span {
-                    text: word.text,
-                    rect: Rect {
-                        x: word.rect.x * factor,
-                        y: word.rect.y * factor,
-                        width: word.rect.width * factor,
-                        height: word.rect.height * factor,
-                    },
-                })
-                .collect(),
-        })
-        .collect()
+}
+
+fn rescaled(rect: Rect, factor: f32) -> Rect {
+    Rect {
+        x: rect.x * factor,
+        y: rect.y * factor,
+        width: rect.width * factor,
+        height: rect.height * factor,
+    }
+}
+
+/// Returns the clockwise turn Windows OCR reports for the text in degrees, or
+/// zero when it could not detect one.
+fn text_angle(result: &OcrResult) -> windows::core::Result<f64> {
+    match result.TextAngle() {
+        Ok(angle) => angle.Value(),
+        Err(error) if error.code().is_ok() => Ok(0.0),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]

@@ -39,6 +39,7 @@ fn model_candidates_are_located_merged_and_hallucinations_dropped() {
     import(&input, &project_dir, &support::AnyDocument).unwrap();
     fs::create_dir_all(project_dir.join(OCR_DIR)).unwrap();
     let page = PageOcr {
+        text_angle: 0.0,
         width: 1000,
         height: 100,
         lines: vec![OcrLine {
@@ -122,6 +123,7 @@ fn vlm_candidates_missing_from_ocr_become_whole_page_findings() {
     fs::create_dir_all(project_dir.join(OCR_DIR)).unwrap();
     fs::create_dir_all(project_dir.join(PAGES_DIR)).unwrap();
     let page = PageOcr {
+        text_angle: 0.0,
         width: 1000,
         height: 800,
         lines: vec![OcrLine {
@@ -218,6 +220,7 @@ fn a_model_candidate_is_kept_at_each_place_on_the_page() {
         }],
     };
     let page = PageOcr {
+        text_angle: 0.0,
         width: 1000,
         height: 1000,
         lines: vec![
@@ -269,6 +272,7 @@ fn a_model_candidate_split_across_a_line_break_is_kept_on_both_lines() {
         }],
     };
     let page = PageOcr {
+        text_angle: 0.0,
         width: 1000,
         height: 1000,
         lines: vec![line("納入元はガンマ電子", 0.0), line("工業とする", 30.0)],
@@ -326,6 +330,7 @@ fn a_latin_name_split_at_a_space_is_recorded_as_the_model_wrote_it() {
         }],
     };
     let page = PageOcr {
+        text_angle: 0.0,
         width: 1000,
         height: 1000,
         lines: vec![line("supplied by Alpha", 0.0), line("Beta Systems", 30.0)],
@@ -383,6 +388,7 @@ fn one_place_is_recorded_once_however_the_model_spaces_the_name() {
         }],
     };
     let page = PageOcr {
+        text_angle: 0.0,
         width: 1000,
         height: 1000,
         lines: vec![line("supplied by Alpha", 0.0), line("Beta Systems", 30.0)],
