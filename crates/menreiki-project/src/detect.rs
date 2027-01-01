@@ -6,7 +6,7 @@ use menreiki_detect::RegexRule;
 
 use crate::layout::{page_findings_path, page_ocr_path, FINDINGS_DIR};
 use crate::manifest::strip_ws;
-use crate::manual::{moved_to, present_page_size};
+use crate::manual::measured_on_saved_image;
 use crate::ocr::{load_ocr_pages, LoadOcrError};
 
 #[derive(Debug, thiserror::Error)]
@@ -62,8 +62,6 @@ pub fn detect_pages(project_dir: &Path, rules: &[RegexRule]) -> Result<u16, Dete
 /// Reviewer-asserted candidates ("ここを検出") already stored for a page.
 /// Their box is ground truth the reviewer drew, so re-running detection must
 /// carry them over instead of erasing them with the rewritten file.
-/// A box recorded at another size is moved to the same place on the saved page
-/// image.
 fn manual_findings(project_dir: &Path, page_index: u16) -> Vec<Finding> {
     let path = page_findings_path(project_dir, page_index);
     let Ok(text) = fs::read_to_string(path) else {
@@ -72,14 +70,9 @@ fn manual_findings(project_dir: &Path, page_index: u16) -> Vec<Finding> {
     let Ok(findings) = serde_json::from_str::<Vec<Finding>>(&text) else {
         return Vec::new();
     };
-    let present = present_page_size(project_dir, page_index);
     findings
         .into_iter()
         .filter(|finding| finding.detector == "manual")
-        .map(|finding| match present {
-            Some(size) => moved_to(finding, size),
-            None => finding,
-        })
         .collect()
 }
 
@@ -136,6 +129,7 @@ pub enum LoadFindingsError {
 }
 
 /// Reads back every per-page findings file written by [`detect_pages`].
+/// Hand-added findings are returned at their positions on the saved page image.
 pub fn load_findings(project_dir: &Path) -> Result<Vec<PageFindings>, LoadFindingsError> {
     let mut pages = Vec::new();
     let mut page_index: u16 = 0;
@@ -146,7 +140,7 @@ pub fn load_findings(project_dir: &Path) -> Result<Vec<PageFindings>, LoadFindin
         findings.iter_mut().for_each(upgrade_legacy_unlocated);
         pages.push(PageFindings {
             page_index,
-            findings,
+            findings: measured_on_saved_image(project_dir, page_index, findings),
         });
         page_index += 1;
     }

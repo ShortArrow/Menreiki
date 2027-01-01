@@ -62,7 +62,7 @@ fn the_box(project: &Path) -> Finding {
     findings[0].clone()
 }
 
-// PRD 13.1: 「記録したサイズが保存中のページ画像のサイズと異なる場合は」
+// PRD 13.1: 「記録したサイズが保存中のページ画像のサイズと異なる場合は、」
 #[test]
 fn a_hand_drawn_box_is_painted_at_the_same_place_of_a_larger_image() {
     for matcher in ["category: organization", "text: SECRET"] {
@@ -178,6 +178,32 @@ fn each_page_uses_the_size_of_its_own_image() {
 
     let pages = load_findings(&project).unwrap();
     assert_eq!((pages[0].findings[0].rect, pages[1].findings[0].rect), (DOUBLED, DRAWN));
+}
+
+/// Only the image is made again, twice, with a detection in between.
+#[test]
+fn a_box_is_right_after_the_image_goes_to_another_size_and_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = boxed_at_100(&tmp);
+    store_image(&project, (200, 200));
+    detect_pages(&project, &[]).unwrap();
+    assert_eq!(the_box(&project).rect, DOUBLED);
+
+    store_image(&project, (100, 100));
+
+    assert_eq!(the_box(&project).rect, DRAWN);
+}
+
+/// Otherwise each change of size would round the numbers once more.
+#[test]
+fn the_stored_box_stays_as_it_was_drawn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = boxed_at_100(&tmp);
+    let before = fs::read_to_string(page_findings_path(&project, 0)).unwrap();
+
+    analyze_at(&project, (200, 300));
+
+    assert_eq!(fs::read_to_string(page_findings_path(&project, 0)).unwrap(), before);
 }
 
 /// Projects made before the size was recorded keep opening and applying.

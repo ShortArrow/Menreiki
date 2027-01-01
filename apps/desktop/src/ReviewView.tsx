@@ -652,6 +652,35 @@ interface DetectedTarget {
   drawnOn: ImageSize;
 }
 
+/// Returns a box drawn on the displayed image at the same place on the saved
+/// page image. The displayed image can be an earlier one. Returns the box
+/// unchanged when the saved page image cannot be read.
+async function onSavedImage(
+  project: string,
+  page: number,
+  rect: Rect,
+  drawnOn: ImageSize,
+): Promise<{ rect: Rect; drawnOn: ImageSize }> {
+  const saved = new Image();
+  try {
+    saved.src = `${await pageImageUrl(project, page, false)}?t=${Date.now()}`;
+    await saved.decode();
+  } catch {
+    return { rect, drawnOn };
+  }
+  const across = saved.naturalWidth / drawnOn[0];
+  const down = saved.naturalHeight / drawnOn[1];
+  return {
+    rect: {
+      x: rect.x * across,
+      y: rect.y * down,
+      width: rect.width * across,
+      height: rect.height * down,
+    },
+    drawnOn: [saved.naturalWidth, saved.naturalHeight],
+  };
+}
+
 const stripWs = (value: string) => value.replace(/[\s　]/g, "");
 
 /// Clipboard copy with a short-lived "copied" flag for a ✓ on the button.
@@ -2474,9 +2503,15 @@ export default function ReviewView(props: {
 
   // The mode stays active afterwards (like erase/mask), so several spots can
   // be boxed in a row without re-selecting it.
-  function detectRegion(rect: Rect, drawnOn: ImageSize) {
+  function detectRegion(drawn: Rect, shownSize: ImageSize) {
     if (analysisRef.current) return;
     void run(t("review.readingRegion"), async () => {
+      const { rect, drawnOn } = await onSavedImage(
+        project.projectDir,
+        page,
+        drawn,
+        shownSize,
+      );
       // The box is ground truth for both position and extent. Read its text
       // with a dedicated OCR pass on the (padded, upscaled) crop; fall back
       // to the whole-page words in the box, then to the vision model.
