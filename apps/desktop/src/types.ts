@@ -171,10 +171,11 @@ export interface Residual {
 }
 
 export interface AuditReport {
-  verdict: "pass" | "fail";
+  verdict: "pass" | "pass-with-warnings" | "fail";
   checked_terms: number;
   page_count: number;
   residuals: Residual[];
+  kana_size_differences: Residual[];
 }
 
 /** A finished audit: the core report plus the OCR status it was read with. */

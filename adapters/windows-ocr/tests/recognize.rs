@@ -76,6 +76,47 @@ fn japanese_engine_recognizes_japanese_text() {
 }
 
 #[test]
+fn a_small_kana_is_read_at_its_printed_size() {
+    let png = std::fs::read(fixture("ocr-kana-size.png"))
+        .expect("fixture missing; run scripts/make-test-documents.ps1 first");
+    let engine = WindowsOcrEngine::from_language("ja")
+        .expect("Japanese OCR language pack unavailable");
+
+    let text = engine.recognize(&png).unwrap().text().replace(' ', "");
+
+    assert_eq!(text.trim(), "納入元はアルファです");
+}
+
+#[test]
+fn both_readings_are_returned_when_a_kana_size_was_corrected() {
+    let png = std::fs::read(fixture("ocr-kana-size.png"))
+        .expect("fixture missing; run scripts/make-test-documents.ps1 first");
+    let engine = WindowsOcrEngine::from_language("ja")
+        .expect("Japanese OCR language pack unavailable");
+
+    let readings = engine.recognize_readings(&png).unwrap();
+
+    let texts: Vec<String> = readings
+        .iter()
+        .map(|reading| reading.text().replace(' ', "").trim().to_string())
+        .collect();
+    assert_eq!(texts, ["納入元はアルファです", "納入元はアルフアです"]);
+    assert_eq!(readings[0], engine.recognize(&png).unwrap());
+}
+
+#[test]
+fn one_reading_is_returned_when_no_kana_size_was_corrected() {
+    let png = std::fs::read(fixture("ocr-hello.png"))
+        .expect("fixture missing; run scripts/make-test-documents.ps1 first");
+    let engine = WindowsOcrEngine::from_language("ja")
+        .expect("Japanese OCR language pack unavailable");
+
+    let readings = engine.recognize_readings(&png).unwrap();
+
+    assert_eq!(readings, [engine.recognize(&png).unwrap()]);
+}
+
+#[test]
 fn a_blank_page_has_no_lines_and_no_error() {
     let mut png = std::io::Cursor::new(Vec::new());
     image::GrayImage::from_pixel(400, 300, image::Luma([255]))

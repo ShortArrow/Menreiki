@@ -30,6 +30,15 @@ $graphicsJp.Dispose()
 $bitmapJp.Save((Join-Path $outDir 'ocr-japanese.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $bitmapJp.Dispose()
 
+# Windows OCR alone reads this one as アルフア.
+$bitmapKana = New-Object System.Drawing.Bitmap(600, 120)
+$graphicsKana = [System.Drawing.Graphics]::FromImage($bitmapKana)
+$graphicsKana.Clear([System.Drawing.Color]::White)
+$graphicsKana.DrawString('納入元はアルファです', $fontJp, [System.Drawing.Brushes]::Black, 20, 30)
+$graphicsKana.Dispose()
+$bitmapKana.Save((Join-Path $outDir 'ocr-kana-size.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$bitmapKana.Dispose()
+
 if (Get-Command typst -ErrorAction SilentlyContinue) {
     # Every .typ under typst/ is a use-case fixture (see test-documents/typst/README.jp.md);
     # each compiles to test-documents/<name>.pdf.

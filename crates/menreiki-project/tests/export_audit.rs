@@ -112,6 +112,37 @@ fn export_images_copies_selected_pages_and_clears_stale_output() {
     assert!(out.join("page-0002.png").exists());
 }
 
+struct CorrectingOcr;
+
+impl OcrEngine for CorrectingOcr {
+    fn recognize(&self, png: &[u8]) -> Result<PageOcr, OcrError> {
+        self.recognize_readings(png).map(|mut readings| readings.remove(0))
+    }
+
+    fn recognize_readings(&self, png: &[u8]) -> Result<Vec<PageOcr>, OcrError> {
+        let fixed = FixedTextOcr {
+            per_page: vec!["アルファ".to_string(), "アルフア".to_string()],
+            calls: std::cell::Cell::new(0),
+        };
+        Ok(vec![fixed.recognize(png)?, fixed.recognize(png)?])
+    }
+}
+
+// PRD 15.1: 監査は、エンジンが返したままの読みと、かなの大きさを判定し直した読みの
+// 両方で禁止語を探す。
+#[test]
+fn audit_fails_when_only_the_engines_own_reading_holds_the_term() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_with_renders(&tmp, 1);
+    let terms = ["アルフア".to_string()];
+
+    let report =
+        audit_output(&project_dir, None, &terms, &CorrectingOcr, &mut |_, _| true).unwrap();
+
+    assert_eq!(report.verdict, Verdict::Fail);
+    assert_eq!(report.page_count, 1);
+}
+
 #[test]
 fn audit_fails_when_a_denied_term_is_still_readable() {
     let tmp = tempfile::tempdir().unwrap();
@@ -134,6 +165,35 @@ fn audit_fails_when_a_denied_term_is_still_readable() {
     assert_eq!(report.residuals.len(), 1);
     assert_eq!(report.residuals[0].page, 2);
     assert!(audit_report_path(&project_dir).exists());
+}
+
+// PRD 15.1: かなの大きさだけが禁止語と違う文字列は、残存とせず、目で確認する場所として
+// ページと位置を付けて報告する。
+#[test]
+fn audit_report_lists_a_text_that_differs_in_kana_size_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_with_renders(&tmp, 1);
+    let engine = FixedTextOcr {
+        per_page: vec!["納入元はキヤノンです".to_string()],
+        calls: std::cell::Cell::new(0),
+    };
+
+    audit_output(&project_dir, None, &["キャノン".to_string()], &engine, &mut |_, _| true)
+        .unwrap();
+
+    let written = fs::read_to_string(audit_report_path(&project_dir)).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(report["verdict"], "pass-with-warnings");
+    assert_eq!(report["residuals"], serde_json::json!([]));
+    assert_eq!(
+        report["kana_size_differences"],
+        serde_json::json!([{
+            "page": 1,
+            "term": "キャノン",
+            "text": "キヤノン",
+            "rect": { "x": 1.0, "y": 1.0, "width": 10.0, "height": 5.0 }
+        }])
+    );
 }
 
 #[test]

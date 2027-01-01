@@ -8,6 +8,8 @@
 //! Boxes of text that the Windows OCR engine reports as turned are turned
 //! back onto the picture and may reach past its edges.
 
+mod kana_size;
+
 use image::imageops::FilterType;
 use menreiki_core::{compose_line_text, OcrLine, PageOcr, Rect, Span};
 use menreiki_ocr::{OcrEngine, OcrError};
@@ -60,6 +62,25 @@ impl WindowsOcrEngine {
 
 impl OcrEngine for WindowsOcrEngine {
     fn recognize(&self, png: &[u8]) -> Result<PageOcr, OcrError> {
+        Ok(turned_onto_picture(with_printed_kana_sizes(self.read(png)?)))
+    }
+
+    fn recognize_readings(&self, png: &[u8]) -> Result<Vec<PageOcr>, OcrError> {
+        let as_read = self.read(png)?;
+        let corrected = with_printed_kana_sizes(as_read.clone());
+        if corrected == as_read {
+            return Ok(vec![turned_onto_picture(corrected)]);
+        }
+        Ok(vec![turned_onto_picture(corrected), turned_onto_picture(as_read)])
+    }
+}
+
+impl WindowsOcrEngine {
+    /// Returns the page showing the engine's original text, before kana sizes
+    /// are corrected, measured in pixels of the supplied image. The boxes
+    /// remain where the engine placed them, in the image with its text turned
+    /// level.
+    fn read(&self, png: &[u8]) -> Result<PageOcr, OcrError> {
         let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png)
             .map_err(|error| OcrError::InvalidImage(error.to_string()))?
             .into_rgba8();
@@ -92,9 +113,7 @@ impl OcrEngine for WindowsOcrEngine {
             lines,
         })
     }
-}
 
-impl WindowsOcrEngine {
     fn recognize_bitmap(&self, rgba: &image::RgbaImage) -> windows::core::Result<(Vec<OcrLine>, f32)> {
         let bitmap = software_bitmap_from_rgba(rgba)?;
         let result = self.engine.RecognizeAsync(&bitmap)?.get()?;
@@ -120,10 +139,22 @@ impl WindowsOcrEngine {
             });
         }
         let angle = text_angle(&result)? as f32;
-        let centre = (rgba.width() as f32 / 2.0, rgba.height() as f32 / 2.0);
-        map_rects(&mut lines, |rect| rect.turned(angle, centre));
         Ok((lines, angle))
     }
+}
+
+fn with_printed_kana_sizes(mut page: PageOcr) -> PageOcr {
+    for line in &mut page.lines {
+        kana_size::restore_kana_size(&mut line.words);
+        line.text = compose_line_text(&line.words);
+    }
+    page
+}
+
+fn turned_onto_picture(mut page: PageOcr) -> PageOcr {
+    let centre = (page.width as f32 / 2.0, page.height as f32 / 2.0);
+    map_rects(&mut page.lines, |rect| rect.turned(page.text_angle, centre));
+    page
 }
 
 fn software_bitmap_from_rgba(rgba: &image::RgbaImage) -> windows::core::Result<SoftwareBitmap> {
@@ -178,7 +209,50 @@ fn text_angle(result: &OcrResult) -> windows::core::Result<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::fit_scale;
+    use super::{fit_scale, turned_onto_picture, with_printed_kana_sizes};
+    use menreiki_core::{OcrLine, PageOcr, Rect, Span};
+
+    #[test]
+    fn kana_sizes_of_a_turned_page_are_read_as_on_the_level_page() {
+        // What Windows OCR returned for the printed line 納入元はアルファです. The
+        // gaps beside the small ァ are wide enough to count as spaces.
+        let boxes = [
+            ("納", 308.0, 202.0, 34.0, 34.0),
+            ("入", 348.0, 204.0, 33.0, 32.0),
+            ("元", 387.0, 204.0, 33.0, 31.0),
+            ("は", 428.0, 203.0, 32.0, 32.0),
+            ("ア", 466.0, 206.0, 31.0, 29.0),
+            ("ル", 504.0, 206.0, 34.0, 28.0),
+            ("フ", 547.0, 207.0, 27.0, 27.0),
+            ("ア", 586.0, 212.0, 26.0, 24.0),
+            ("で", 623.0, 206.0, 31.0, 28.0),
+            ("す", 661.0, 202.0, 33.0, 34.0),
+        ];
+        for degrees in [-45.0, -20.0, -3.0, 0.0, 3.0, 20.0, 45.0] {
+            let words: Vec<Span> = boxes
+                .iter()
+                .map(|&(text, x, y, width, height)| Span {
+                    text: text.to_string(),
+                    rect: Rect { x, y, width, height },
+                })
+                .collect();
+            let turned: Vec<Rect> =
+                words.iter().map(|word| word.rect.turned(degrees, (1240.0, 1754.0))).collect();
+            let page = PageOcr {
+                text_angle: degrees,
+                width: 2480,
+                height: 3508,
+                lines: vec![OcrLine { text: "納入元はアルフアです".to_string(), words }],
+            };
+
+            let corrected = turned_onto_picture(with_printed_kana_sizes(page));
+
+            assert_eq!(corrected.lines[0].text, "納入元はアルフ ァ です", "{degrees} degrees");
+            let boxes_after: Vec<Rect> =
+                corrected.lines[0].words.iter().map(|word| word.rect).collect();
+            assert_eq!(boxes_after, turned);
+        }
+    }
 
     #[test]
     fn keeps_small_images_unscaled() {
