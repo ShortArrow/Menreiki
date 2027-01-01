@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use menreiki_core::Finding;
+use menreiki_core::{Finding, Rect};
 use menreiki_detect::RegexRule;
 
 use crate::layout::{page_findings_path, page_ocr_path, FINDINGS_DIR};
@@ -44,7 +44,7 @@ pub fn detect_pages(project_dir: &Path, rules: &[RegexRule]) -> Result<u16, Dete
                 .filter(|finding| !content.contains(&strip_ws(&finding.text)))
                 .cloned(),
         );
-        findings.extend(manual_findings(project_dir, page_index as u16));
+        findings.extend(manual_findings(project_dir, page_index as u16, (ocr.width, ocr.height)));
         findings.retain(|finding| {
             !ignored
                 .iter()
@@ -61,7 +61,9 @@ pub fn detect_pages(project_dir: &Path, rules: &[RegexRule]) -> Result<u16, Dete
 /// Reviewer-asserted candidates ("ここを検出") already stored for a page.
 /// Their box is ground truth the reviewer drew, so re-running detection must
 /// carry them over instead of erasing them with the rewritten file.
-fn manual_findings(project_dir: &Path, page_index: u16) -> Vec<Finding> {
+/// A box drawn on a page image of a different size is moved to the same
+/// location on the image specified by `size`.
+fn manual_findings(project_dir: &Path, page_index: u16, size: (u32, u32)) -> Vec<Finding> {
     let path = page_findings_path(project_dir, page_index);
     let Ok(text) = fs::read_to_string(path) else {
         return Vec::new();
@@ -72,7 +74,29 @@ fn manual_findings(project_dir: &Path, page_index: u16) -> Vec<Finding> {
     findings
         .into_iter()
         .filter(|finding| finding.detector == "manual")
+        .map(|finding| moved_to(finding, size))
         .collect()
+}
+
+/// Scales the box position and dimensions by the width and height ratios from
+/// the recorded size to `size`, then records `size`. It returns findings
+/// without a recorded size unchanged.
+fn moved_to(finding: Finding, size: (u32, u32)) -> Finding {
+    let Some(drawn_on) = finding.page_size else {
+        return finding;
+    };
+    let across = size.0 as f32 / drawn_on.0 as f32;
+    let down = size.1 as f32 / drawn_on.1 as f32;
+    Finding {
+        rect: Rect {
+            x: finding.rect.x * across,
+            y: finding.rect.y * down,
+            width: finding.rect.width * across,
+            height: finding.rect.height * down,
+        },
+        page_size: Some(size),
+        ..finding
+    }
 }
 
 /// Detects on a single page's stored OCR and writes just that page's findings,
@@ -99,7 +123,7 @@ pub fn detect_single_page(
         .map(|settings| settings.ignored)
         .unwrap_or_default();
     let mut findings = menreiki_detect::detect_page(&ocr, rules);
-    findings.extend(manual_findings(project_dir, page_index));
+    findings.extend(manual_findings(project_dir, page_index, (ocr.width, ocr.height)));
     findings.retain(|finding| {
         !ignored
             .iter()

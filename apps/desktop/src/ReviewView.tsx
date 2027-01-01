@@ -1691,6 +1691,8 @@ export default function ReviewView(props: {
       // Any analysis rewrites OCR, which the apply plan reads, so the renders
       // no longer match whatever inputs were applied last.
       setAppliedKey(null);
+      // Its box was drawn on the page images this run replaces.
+      setDetectedTarget(null);
       if ((scope === "all" || scope === "resume") && !pages) {
         setSearchHits(null);
         setAudit(null);

@@ -128,6 +128,7 @@ fn merge_candidates(
                     note,
                     unlocated: true,
                     line_break: None,
+                    page_size: None,
                 });
             }
             continue;

@@ -203,6 +203,7 @@ pub fn detect_page(page: &PageOcr, rules: &[RegexRule]) -> Vec<Finding> {
                     note: None,
                     unlocated: false,
                     line_break: None,
+                    page_size: None,
                 });
             }
         }
@@ -297,6 +298,7 @@ fn detect_across_break(
                         note: None,
                         unlocated: false,
                         line_break: Some(side),
+                        page_size: None,
                     });
                 }
                 // A part left alone (its partner was dropped) is reported as a
@@ -451,6 +453,7 @@ pub fn detect_repeated_lines(pages: &[PageOcr]) -> Vec<Vec<Finding>> {
                 note: None,
                 unlocated: false,
                 line_break: None,
+                page_size: None,
             });
         }
     }

@@ -445,6 +445,7 @@ mod tests {
             note: None,
             unlocated: false,
             line_break: None,
+            page_size: None,
         }
     }
 
@@ -635,6 +636,7 @@ rules:
             note: None,
             unlocated: false,
             line_break: None,
+            page_size: None,
         }]];
 
         let plans = plan_page_edits(&policy, &ocr, &findings).unwrap();
@@ -745,6 +747,7 @@ rules:
             note: None,
             unlocated: true,
             line_break: None,
+            page_size: None,
         }]];
 
         let plans = plan_page_edits(&policy, &ocr, &findings).unwrap();
@@ -826,6 +829,7 @@ rules:
             note: None,
             unlocated: false,
             line_break: None,
+            page_size: None,
         }
     }
 

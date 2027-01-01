@@ -2,8 +2,9 @@ use std::fs;
 use std::path::Path;
 
 use menreiki_core::{Finding, Rect};
+use menreiki_render::page_image_size;
 
-use crate::layout::page_findings_path;
+use crate::layout::{page_findings_path, page_image_path};
 
 /// Note attached to reviewer-asserted candidates.
 const MANUAL_NOTE: &str = "手動指定（ここを検出）";
@@ -53,10 +54,15 @@ pub fn add_manual_finding(
         note: Some(MANUAL_NOTE.to_string()),
         unlocated: false,
         line_break: None,
+        page_size: shown_page_size(project_dir, page),
     });
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(ManualFindingError::Write)?;
     }
     let json = serde_json::to_string_pretty(&findings).expect("findings are always serializable");
     fs::write(&path, json).map_err(ManualFindingError::Write)
+}
+
+fn shown_page_size(project_dir: &Path, page: u16) -> Option<(u32, u32)> {
+    page_image_size(&fs::read(page_image_path(project_dir, page)).ok()?).ok()
 }

@@ -29,6 +29,13 @@ pub struct Finding {
     /// Omitted from JSON for a match within one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_break: Option<LineBreakPart>,
+    /// The width and height of the page image in pixels that `rect` refers to
+    /// when the finding was drawn or when it was last moved by detection. Only
+    /// manually added findings have this field. It is absent from findings in
+    /// old projects and findings added when the page image could not be read,
+    /// and it is not added later. It is omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_size: Option<(u32, u32)>,
 }
 
 /// The two parts of a term split across a line break.
