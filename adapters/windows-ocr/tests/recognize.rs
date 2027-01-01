@@ -44,6 +44,18 @@ fn japanese_engine_recognizes_japanese_text() {
 }
 
 #[test]
+fn a_small_kana_is_read_at_its_printed_size() {
+    let png = std::fs::read(fixture("ocr-kana-size.png"))
+        .expect("fixture missing; run scripts/make-test-documents.ps1 first");
+    let engine = WindowsOcrEngine::from_language("ja")
+        .expect("Japanese OCR language pack unavailable");
+
+    let text = engine.recognize(&png).unwrap().text().replace(' ', "");
+
+    assert_eq!(text.trim(), "納入元はアルファです");
+}
+
+#[test]
 fn rejects_non_png_bytes() {
     let engine = WindowsOcrEngine::from_user_profile_languages()
         .expect("Windows OCR engine unavailable");

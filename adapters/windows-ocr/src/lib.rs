@@ -6,6 +6,8 @@
 //! recognition and the resulting coordinates are scaled back to the
 //! original image, so callers always receive original-image coordinates.
 
+mod kana_size;
+
 use image::imageops::FilterType;
 use menreiki_core::{compose_line_text, OcrLine, PageOcr, Rect, Span};
 use menreiki_ocr::{OcrEngine, OcrError};
@@ -108,6 +110,7 @@ impl WindowsOcrEngine {
                     },
                 });
             }
+            kana_size::restore_kana_size(&mut words);
             lines.push(OcrLine {
                 text: compose_line_text(&words),
                 words,
