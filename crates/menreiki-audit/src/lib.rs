@@ -50,8 +50,8 @@ pub struct AuditReport {
     /// Every match of every deny term, grouped by term in input order.
     pub residuals: Vec<Residual>,
     /// Places whose text differs from a deny term only in the size of kana.
-    /// Each may be a misread term or another word. A place already in
-    /// `residuals` is not repeated.
+    /// Each may be a misread term or another word. A place with the same box as
+    /// a residual is not repeated.
     pub kana_size_differences: Vec<Residual>,
 }
 

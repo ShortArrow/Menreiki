@@ -953,7 +953,7 @@ test("search, decide, apply, export, and audit pass on the dummy document", asyn
   });
 
   await auditButton.click();
-  await expect(page.getByText(/監査: Pass/)).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByText(/監査: Pass（/)).toBeVisible({ timeout: 120_000 });
   // The pass is qualified: undecided candidates were not checked.
   await expect(
     page.getByText(/未判断の候補 \d+ 種類は、監査の検査語の作成元に含まれていません/),
@@ -984,7 +984,7 @@ test("search, decide, apply, export, and audit pass on the dummy document", asyn
   // Reverting to the applied inputs clears the stale state again.
   await replacement.fill("開発会社A");
   await expect(unapplied).toHaveCount(0);
-  await expect(page.getByText(/監査: Pass/)).toBeVisible();
+  await expect(page.getByText(/監査: Pass（/)).toBeVisible();
   await expect(auditButton).toBeEnabled();
 
   // Re-applying clears the stale state and the now-outdated output paths.
@@ -1006,7 +1006,7 @@ test("search, decide, apply, export, and audit pass on the dummy document", asyn
   // Re-exporting after Apply cleared the audit result highlights it again.
   await expect(auditButton).toHaveClass(/\bprimary\b/);
   await auditButton.click();
-  await expect(page.getByText(/監査: Pass/)).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByText(/監査: Pass（/)).toBeVisible({ timeout: 120_000 });
   await expect(auditButton).not.toHaveClass(/\bprimary\b/);
 });
 
