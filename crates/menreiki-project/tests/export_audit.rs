@@ -167,6 +167,35 @@ fn audit_fails_when_a_denied_term_is_still_readable() {
     assert!(audit_report_path(&project_dir).exists());
 }
 
+// PRD 15.1: かなの大きさだけが禁止語と違う文字列は、残存とせず、目で確認する場所として
+// ページと位置を付けて報告する。
+#[test]
+fn audit_report_lists_a_text_that_differs_in_kana_size_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_with_renders(&tmp, 1);
+    let engine = FixedTextOcr {
+        per_page: vec!["納入元はキヤノンです".to_string()],
+        calls: std::cell::Cell::new(0),
+    };
+
+    audit_output(&project_dir, None, &["キャノン".to_string()], &engine, &mut |_, _| true)
+        .unwrap();
+
+    let written = fs::read_to_string(audit_report_path(&project_dir)).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(report["verdict"], "pass-with-warnings");
+    assert_eq!(report["residuals"], serde_json::json!([]));
+    assert_eq!(
+        report["kana_size_differences"],
+        serde_json::json!([{
+            "page": 1,
+            "term": "キャノン",
+            "text": "キヤノン",
+            "rect": { "x": 1.0, "y": 1.0, "width": 10.0, "height": 5.0 }
+        }])
+    );
+}
+
 #[test]
 fn audit_passes_when_terms_are_gone_and_uses_policy_terms() {
     let tmp = tempfile::tempdir().unwrap();

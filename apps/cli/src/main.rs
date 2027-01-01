@@ -498,13 +498,25 @@ fn audit(
             residual.page, residual.term, residual.text
         );
     }
+    for place in &report.kana_size_differences {
+        println!("page {:>3}  check by eye [{}]  {}", place.page, place.term, place.text);
+    }
     println!(
-        "audit: {:?} ({} terms checked on {} pages), report at {}",
-        report.verdict,
+        "audit: {} ({} terms checked on {} pages), report at {}",
+        match report.verdict {
+            menreiki_audit::Verdict::Pass => "Pass",
+            menreiki_audit::Verdict::PassWithWarnings => "Pass with warnings",
+            menreiki_audit::Verdict::Fail => "Fail",
+        },
         report.checked_terms,
         report.page_count,
         menreiki_project::audit_report_path(&project).display()
     );
+    let listed = report.kana_size_differences.len();
+    if listed > 0 {
+        eprintln!("note: {listed} place(s) differ from a searched term only in kana size. \
+             They may be misread terms or other words. Check them by eye before sharing the output.");
+    }
     let unaudited_regions = policy
         .as_ref()
         .map_or(0, menreiki_policy::Policy::unaudited_region_rule_count);
@@ -515,7 +527,7 @@ fn audit(
         );
     }
     match report.verdict {
-        menreiki_audit::Verdict::Pass => Ok(()),
+        menreiki_audit::Verdict::Pass | menreiki_audit::Verdict::PassWithWarnings => Ok(()),
         menreiki_audit::Verdict::Fail => Err(format!(
             "{} residual(s) found; the output must not be shared",
             report.residuals.len()

@@ -5,15 +5,18 @@
 //! a statement about the checks, never a guarantee of absolute safety.
 
 use menreiki_core::{Finding, LineBreakPart, PageOcr, Rect};
-use menreiki_detect::detect_page;
-use menreiki_lang_ja::literal_rule;
+use menreiki_detect::{detect_page, RegexRule};
+use menreiki_lang_ja::{either_kana_size_rule, literal_rule};
 use serde::Serialize;
 
-/// Outcome of an audit: `Pass` when no deny term was found on any page, `Fail` otherwise.
+/// Outcome of an audit: `Fail` when a deny term is found on any page,
+/// `PassWithWarnings` when none is found but a place needs a check by eye, and
+/// `Pass` otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Verdict {
     Pass,
+    PassWithWarnings,
     Fail,
 }
 
@@ -37,7 +40,8 @@ pub struct Residual {
 /// Result of [`audit_pages`] over a set of transformed pages.
 #[derive(Debug, Serialize)]
 pub struct AuditReport {
-    /// `Fail` exactly when `residuals` is non-empty.
+    /// `Fail` exactly when `residuals` is non-empty, and `PassWithWarnings`
+    /// when only `kana_size_differences` is non-empty.
     pub verdict: Verdict,
     /// Number of deny terms searched for.
     pub checked_terms: usize,
@@ -45,15 +49,48 @@ pub struct AuditReport {
     pub page_count: usize,
     /// Every match of every deny term, grouped by term in input order.
     pub residuals: Vec<Residual>,
+    /// Places whose text differs from a deny term only in the size of kana.
+    /// Each may be a misread term or another word. A place already in
+    /// `residuals` is not repeated.
+    pub kana_size_differences: Vec<Residual>,
 }
 
 /// Searches every reading of every page for every deny term. Each input
 /// element contains the readings of one page. A term found at the same place
 /// in several readings of a page is reported once.
 pub fn audit_pages(pages: &[Vec<PageOcr>], deny_terms: &[String]) -> AuditReport {
-    let mut residuals = Vec::new();
-    for term in deny_terms {
-        let rule = [literal_rule("residual", term)];
+    let residuals = places_of(pages, deny_terms, literal_rule);
+    let mut kana_size_differences = places_of(pages, deny_terms, either_kana_size_rule);
+    kana_size_differences.retain(|place| {
+        !residuals.iter().any(|known| {
+            known.page == place.page
+                && known.rect == place.rect
+                && known.line_break == place.line_break
+        })
+    });
+    AuditReport {
+        verdict: if !residuals.is_empty() {
+            Verdict::Fail
+        } else if !kana_size_differences.is_empty() {
+            Verdict::PassWithWarnings
+        } else {
+            Verdict::Pass
+        },
+        checked_terms: deny_terms.len(),
+        page_count: pages.len(),
+        residuals,
+        kana_size_differences,
+    }
+}
+
+fn places_of(
+    pages: &[Vec<PageOcr>],
+    terms: &[String],
+    rule_for: fn(&str, &str) -> RegexRule,
+) -> Vec<Residual> {
+    let mut places = Vec::new();
+    for term in terms {
+        let rule = [rule_for("residual", term)];
         for (page_index, page) in pages.iter().enumerate() {
             let mut found: Vec<Finding> = Vec::new();
             for reading in page {
@@ -61,7 +98,7 @@ pub fn audit_pages(pages: &[Vec<PageOcr>], deny_terms: &[String]) -> AuditReport
                 more.retain(|finding| !found.iter().any(|known| same_place(known, finding)));
                 found.extend(more);
             }
-            residuals.extend(found.into_iter().map(|finding| Residual {
+            places.extend(found.into_iter().map(|finding| Residual {
                 page: page_index as u32 + 1,
                 term: term.clone(),
                 text: finding.text,
@@ -70,16 +107,7 @@ pub fn audit_pages(pages: &[Vec<PageOcr>], deny_terms: &[String]) -> AuditReport
             }));
         }
     }
-    AuditReport {
-        verdict: if residuals.is_empty() {
-            Verdict::Pass
-        } else {
-            Verdict::Fail
-        },
-        checked_terms: deny_terms.len(),
-        page_count: pages.len(),
-        residuals,
-    }
+    places
 }
 
 fn same_place(a: &Finding, b: &Finding) -> bool {
@@ -195,6 +223,68 @@ mod tests {
         let report = audit_pages(&[vec![corrected, as_read]], &["東京".to_string()]);
 
         assert_eq!(report.residuals.len(), 1);
+    }
+
+    // The next five tests cover PRD 15.1: かなの大きさだけが違う文字列は、残存とせず、
+    // 目で確認する場所として報告する。
+    #[test]
+    fn a_text_that_differs_in_kana_size_only_is_listed_without_failing() {
+        let pages = vec![
+            vec![page_with_line("表紙")],
+            vec![page_with_line("納入元はキヤノンです")],
+        ];
+
+        let report = audit_pages(&pages, &["キャノン".to_string()]);
+
+        assert_eq!(report.verdict, Verdict::PassWithWarnings);
+        assert!(report.residuals.is_empty());
+        let listed: Vec<_> = report
+            .kana_size_differences
+            .iter()
+            .map(|place| (place.page, place.term.as_str(), place.text.as_str()))
+            .collect();
+        assert_eq!(listed, [(2, "キャノン", "キヤノン")]);
+    }
+
+    #[test]
+    fn a_hiragana_word_of_the_other_kana_size_is_listed() {
+        let pages = vec![vec![page_with_line("びよういんの予約")]];
+
+        let report = audit_pages(&pages, &["びょういん".to_string()]);
+
+        assert_eq!(report.verdict, Verdict::PassWithWarnings);
+        assert_eq!(report.kana_size_differences.len(), 1);
+    }
+
+    #[test]
+    fn a_residual_is_not_listed_again_as_a_kana_size_difference() {
+        let corrected = page_with_line("納入元はキャノンです");
+        let as_read = page_with_line("納入元はキヤノンです");
+
+        let report = audit_pages(&[vec![corrected, as_read]], &["キャノン".to_string()]);
+
+        assert_eq!(report.verdict, Verdict::Fail);
+        assert_eq!(report.residuals.len(), 1);
+        assert!(report.kana_size_differences.is_empty());
+    }
+
+    #[test]
+    fn a_place_in_two_readings_is_listed_once() {
+        let page = page_with_line("納入元はキヤノンです");
+
+        let report = audit_pages(&[vec![page.clone(), page]], &["キャノン".to_string()]);
+
+        assert_eq!(report.kana_size_differences.len(), 1);
+    }
+
+    #[test]
+    fn another_word_is_not_listed() {
+        let pages = vec![vec![page_with_line("納入元はキヤソンです")]];
+
+        let report = audit_pages(&pages, &["キャノン".to_string()]);
+
+        assert_eq!(report.verdict, Verdict::Pass);
+        assert!(report.kana_size_differences.is_empty());
     }
 
     #[test]

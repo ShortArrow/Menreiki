@@ -126,10 +126,27 @@ pub fn builtin_rules() -> Vec<RegexRule> {
 /// It also matches across a line break into the next line of the same
 /// column (see `menreiki_detect::detect_page`).
 pub fn literal_rule(category: &str, text: &str) -> RegexRule {
+    rule_of_classes(category, text, |character| vec![character])
+}
+
+/// A rule matching what [`literal_rule`] matches, as well as `text` with any of
+/// its kana in the other size (ャ for ヤ). It also matches different words such
+/// as びよういん for びょういん, so use it only to ask for a check by eye.
+pub fn either_kana_size_rule(category: &str, text: &str) -> RegexRule {
+    rule_of_classes(category, text, |character| {
+        std::iter::once(character).chain(other_kana_size(character)).collect()
+    })
+}
+
+fn rule_of_classes(
+    category: &str,
+    text: &str,
+    readings: impl Fn(char) -> Vec<char>,
+) -> RegexRule {
     let pattern = text
         .chars()
         .filter(|character| !character.is_whitespace())
-        .map(confusable_class)
+        .map(|character| confusable_class(&readings(character)))
         .collect::<Vec<_>>()
         .join(r"\s*");
     RegexRule::new(category, &pattern)
@@ -202,23 +219,57 @@ fn legal_forms() -> String {
         .join("|")
 }
 
-/// A regex fragment matching `character` and everything OCR plausibly
-/// confuses it with (hiragana/katakana homoglyphs, dash variants).
-fn confusable_class(character: char) -> String {
-    let mut variants = vec![character];
-    let code = character as u32;
-    if let Some(counterpart) = match code {
-        0x30A1..=0x30F6 => char::from_u32(code - 0x60),
-        0x3041..=0x3096 => char::from_u32(code + 0x60),
-        _ => None,
-    } {
-        variants.push(counterpart);
+/// Returns the small kana for a large one and the large kana for a small one,
+/// or `None` for a character with only one size.
+fn other_kana_size(character: char) -> Option<char> {
+    let other = |katakana: char| {
+        KATAKANA_SIZES.into_iter().find_map(|(small, large)| match katakana {
+            k if k == small => Some(large),
+            k if k == large => Some(small),
+            _ => None,
+        })
+    };
+    match character {
+        'ぁ'..='ゖ' => other(other_script(character)?).and_then(other_script),
+        _ => other(character),
     }
-    if DASH_CHARS.contains(character) {
-        variants.extend(DASH_CHARS.chars().filter(|dash| *dash != character));
+}
+
+fn other_script(kana: char) -> Option<char> {
+    match kana {
+        'ァ'..='ヶ' => char::from_u32(kana as u32 - 0x60),
+        'ぁ'..='ゖ' => char::from_u32(kana as u32 + 0x60),
+        _ => None,
+    }
+}
+
+const KATAKANA_SIZES: [(char, char); 12] = [
+    ('ァ', 'ア'),
+    ('ィ', 'イ'),
+    ('ゥ', 'ウ'),
+    ('ェ', 'エ'),
+    ('ォ', 'オ'),
+    ('ヵ', 'カ'),
+    ('ヶ', 'ケ'),
+    ('ッ', 'ツ'),
+    ('ャ', 'ヤ'),
+    ('ュ', 'ユ'),
+    ('ョ', 'ヨ'),
+    ('ヮ', 'ワ'),
+];
+
+/// A regex fragment matching each of `characters` and everything OCR plausibly
+/// confuses it with (hiragana/katakana homoglyphs, dash variants).
+fn confusable_class(characters: &[char]) -> String {
+    let mut variants = characters.to_vec();
+    for &character in characters {
+        variants.extend(other_script(character));
+        if DASH_CHARS.contains(character) {
+            variants.extend(DASH_CHARS.chars().filter(|dash| *dash != character));
+        }
     }
 
-    if variants.len() == 1 {
+    if let [character] = variants[..] {
         regex::escape(&character.to_string())
     } else {
         let mut class = String::from("[");
@@ -580,6 +631,18 @@ mod tests {
         let findings = detect_page(&kana, &[literal_rule("organization", "株式会社ベータ電機")]);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].text, "株式会社べータ電機");
+    }
+
+    #[test]
+    fn either_kana_size_rule_matches_every_kana_in_both_sizes() {
+        let small = "ァィゥェォヵヶッャュョヮぁぃぅぇぉゕゖっゃゅょゎ";
+        let large = "アイウエオカケツヤユヨワあいうえおかけつやゆよわ";
+        for (term, text) in [(small, large), (large, small)] {
+            let findings = detect_page(&page(&[text]), &[either_kana_size_rule("search", term)]);
+
+            assert_eq!(findings.len(), 1, "{term}");
+            assert!(detect_page(&page(&[text]), &[literal_rule("search", term)]).is_empty());
+        }
     }
 
     #[test]

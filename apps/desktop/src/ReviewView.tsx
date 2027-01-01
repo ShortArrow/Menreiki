@@ -78,6 +78,7 @@ import type {
   Policy,
   PolicyRule,
   ProjectInfo,
+  Residual,
   Rect,
   ReviewDecisions,
   TextAlign,
@@ -1047,6 +1048,10 @@ function combineSaveStatus(a: SaveStatus, b: SaveStatus): SaveStatus {
     }
   }
   return { state: "idle", error: null };
+}
+
+function auditHasWarnings(audit: AuditResult): boolean {
+  return audit.ocr.fellBack || audit.report.verdict === "pass-with-warnings";
 }
 
 export default function ReviewView(props: {
@@ -2400,6 +2405,11 @@ export default function ReviewView(props: {
   function jumpToRect(page: number, rect: Rect) {
     setPage(page);
     setFocus((current) => ({ rect, nonce: (current?.nonce ?? 0) + 1 }));
+  }
+
+  function showAuditedPlace(place: Residual) {
+    setShowRendered(true);
+    jumpToRect(place.page - 1, place.rect);
   }
 
   /// Plain page navigation (page list, scroll flip): clears any leftover
@@ -4497,7 +4507,7 @@ export default function ReviewView(props: {
                 className={
                   audit.report.verdict === "fail"
                     ? "audit fail"
-                    : audit.ocr.fellBack
+                    : auditHasWarnings(audit)
                       ? "audit warn"
                       : "audit pass"
                 }
@@ -4507,7 +4517,7 @@ export default function ReviewView(props: {
                     verdict:
                       audit.report.verdict === "fail"
                         ? "Fail"
-                        : audit.ocr.fellBack
+                        : auditHasWarnings(audit)
                           ? t("review.auditVerdictPassWithWarnings")
                           : "Pass",
                     terms: audit.report.checked_terms,
@@ -4532,7 +4542,7 @@ export default function ReviewView(props: {
                     })}
                   </p>
                 )}
-                {audit.report.verdict === "pass" && undecidedCount > 0 && (
+                {audit.report.verdict !== "fail" && undecidedCount > 0 && (
                   <p className="hint">
                     {t("review.auditPassUndecidedNote", {
                       count: undecidedCount,
@@ -4543,19 +4553,32 @@ export default function ReviewView(props: {
                   <button
                     key={index}
                     className="residual"
-                    onClick={() => {
-                      setShowRendered(true);
-                      setPage(residual.page - 1);
-                      setFocus((current) => ({
-                        rect: residual.rect,
-                        nonce: (current?.nonce ?? 0) + 1,
-                      }));
-                    }}
+                    onClick={() => showAuditedPlace(residual)}
                   >
                     {t("review.residual", {
                       page: residual.page,
                       term: residual.term,
                       text: residual.text,
+                    })}
+                  </button>
+                ))}
+                {audit.report.kana_size_differences.length > 0 && (
+                  <p className="audit-warning" data-testid="audit-kana-size-note">
+                    {t("review.auditKanaSizeNote", {
+                      count: audit.report.kana_size_differences.length,
+                    })}
+                  </p>
+                )}
+                {audit.report.kana_size_differences.map((place, index) => (
+                  <button
+                    key={index}
+                    className="residual"
+                    onClick={() => showAuditedPlace(place)}
+                  >
+                    {t("review.kanaSizeDifference", {
+                      page: place.page,
+                      term: place.term,
+                      text: place.text,
                     })}
                   </button>
                 ))}
