@@ -28,6 +28,19 @@ impl Rect {
         }
     }
 
+    /// Returns a rectangle measured on an image of size `from` at the same
+    /// location on the same image resized to `to`.
+    pub fn scaled(&self, from: (u32, u32), to: (u32, u32)) -> Rect {
+        let across = to.0 as f32 / from.0 as f32;
+        let down = to.1 as f32 / from.1 as f32;
+        Rect {
+            x: self.x * across,
+            y: self.y * down,
+            width: self.width * across,
+            height: self.height * down,
+        }
+    }
+
     /// Returns the smallest upright rectangle around this one after it is
     /// turned clockwise by `degrees` about `centre`.
     pub fn turned(&self, degrees: f32, centre: (f32, f32)) -> Rect {

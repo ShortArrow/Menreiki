@@ -129,7 +129,8 @@ pub enum LoadFindingsError {
 }
 
 /// Reads back every per-page findings file written by [`detect_pages`].
-/// Hand-added findings are returned at their positions on the saved page image.
+/// Returns candidates with recorded sizes at the same locations on the stored
+/// page image when it is readable.
 pub fn load_findings(project_dir: &Path) -> Result<Vec<PageFindings>, LoadFindingsError> {
     let mut pages = Vec::new();
     let mut page_index: u16 = 0;

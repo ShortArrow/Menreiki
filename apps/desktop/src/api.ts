@@ -109,8 +109,13 @@ export function suggestTargets(project: string) {
   return invoke<string[]>("suggest_targets", { project });
 }
 
-export function textInRegion(project: string, page: number, rect: Rect) {
-  return invoke<string>("text_in_region", { project, page, rect });
+export function textInRegion(
+  project: string,
+  page: number,
+  rect: Rect,
+  drawnOn: ImageSize,
+) {
+  return invoke<string>("text_in_region", { project, page, rect, drawnOn });
 }
 
 export function readRegion(

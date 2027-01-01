@@ -2532,7 +2532,7 @@ export default function ReviewView(props: {
       ).trim();
       if (!text) {
         text = (
-          await textInRegion(project.projectDir, page, rect).catch(
+          await textInRegion(project.projectDir, page, rect, drawnOn).catch(
             note("review.stagePageOcr"),
           )
         ).trim();

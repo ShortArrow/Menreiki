@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{BufRead, Cursor, Seek};
 use std::path::Path;
 
 use ab_glyph::{FontVec, PxScale};
@@ -32,8 +32,8 @@ pub fn load_font(path: &Path) -> Result<FontVec, EditError> {
 }
 
 /// Returns a PNG page image's pixel width and height from its header without decoding pixels.
-pub fn page_image_size(png: &[u8]) -> Result<(u32, u32), EditError> {
-    image::ImageReader::with_format(Cursor::new(png), image::ImageFormat::Png)
+pub fn page_image_size(png: impl BufRead + Seek) -> Result<(u32, u32), EditError> {
+    image::ImageReader::with_format(png, image::ImageFormat::Png)
         .into_dimensions()
         .map_err(|error| EditError::Decode(error.to_string()))
 }

@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::BufReader;
 use std::path::Path;
 
 use menreiki_core::{EditStyle, Finding, PageEdit, PageOcr};
@@ -103,9 +104,9 @@ pub fn apply(
 /// This returns an error for the first page whose image size differs from its recorded OCR size.
 fn check_ocr_fits_page_images(project_dir: &Path, ocr_pages: &[PageOcr]) -> Result<(), ApplyError> {
     for (page_index, ocr) in ocr_pages.iter().enumerate() {
-        let png = fs::read(page_image_path(project_dir, page_index as u16))
+        let png = fs::File::open(page_image_path(project_dir, page_index as u16))
             .map_err(ApplyError::ReadPage)?;
-        let image = page_image_size(&png)?;
+        let image = page_image_size(BufReader::new(png))?;
         if image != (ocr.width, ocr.height) {
             return Err(ApplyError::StaleOcr {
                 page: page_index + 1,

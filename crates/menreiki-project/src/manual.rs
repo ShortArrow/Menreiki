@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::BufReader;
 use std::path::Path;
 
 use menreiki_core::{Finding, Rect};
@@ -23,8 +24,8 @@ pub enum ManualFindingError {
 /// drew. The coordinates are ground truth, so the finding is pinned there even
 /// when page OCR misread the text and a literal search would miss it.
 ///
-/// `drawn_on` is the width and height of the image on which the user drew the
-/// box. The box and the size are stored as drawn.
+/// `drawn_on` is the width and height of the image `rect` is measured on. Both
+/// are stored unchanged.
 ///
 /// A box is a duplicate only when its category, text, rect, and image size all
 /// match: a second occurrence of a known text on the same page, or a box drawn
@@ -84,30 +85,20 @@ pub(crate) fn measured_on_saved_image(
     let Some(saved) = saved_image_size(project_dir, page) else {
         return findings;
     };
-    findings.into_iter().map(|finding| moved_to(finding, saved)).collect()
+    findings
+        .into_iter()
+        .map(|finding| match finding.page_size {
+            Some(drawn_on) => Finding {
+                rect: finding.rect.scaled(drawn_on, saved),
+                page_size: Some(saved),
+                ..finding
+            },
+            None => finding,
+        })
+        .collect()
 }
 
 fn saved_image_size(project_dir: &Path, page: u16) -> Option<(u32, u32)> {
-    page_image_size(&fs::read(page_image_path(project_dir, page)).ok()?).ok()
-}
-
-/// Scales the box position and dimensions by the width and height ratios from
-/// the recorded size to `size`, then records `size`. It returns findings
-/// without a recorded size unchanged.
-fn moved_to(finding: Finding, size: (u32, u32)) -> Finding {
-    let Some(drawn_on) = finding.page_size else {
-        return finding;
-    };
-    let across = size.0 as f32 / drawn_on.0 as f32;
-    let down = size.1 as f32 / drawn_on.1 as f32;
-    Finding {
-        rect: Rect {
-            x: finding.rect.x * across,
-            y: finding.rect.y * down,
-            width: finding.rect.width * across,
-            height: finding.rect.height * down,
-        },
-        page_size: Some(size),
-        ..finding
-    }
+    let png = fs::File::open(page_image_path(project_dir, page)).ok()?;
+    page_image_size(BufReader::new(png)).ok()
 }

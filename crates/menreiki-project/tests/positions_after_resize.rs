@@ -137,7 +137,7 @@ fn a_box_belongs_to_the_image_shown_and_not_to_an_older_ocr_result() {
 
 /// The screen can still show an earlier image, such as an old render.
 #[test]
-fn a_box_drawn_on_an_earlier_image_is_stored_at_its_place_on_the_present_one() {
+fn a_box_drawn_on_an_earlier_image_is_read_at_its_place_on_the_present_one() {
     let tmp = tempfile::tempdir().unwrap();
     let project = boxed_at_100(&tmp);
     fs::remove_file(page_findings_path(&project, 0)).unwrap();
