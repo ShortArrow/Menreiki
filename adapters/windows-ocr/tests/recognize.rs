@@ -56,6 +56,35 @@ fn a_small_kana_is_read_at_its_printed_size() {
 }
 
 #[test]
+fn both_readings_are_returned_when_a_kana_size_was_corrected() {
+    let png = std::fs::read(fixture("ocr-kana-size.png"))
+        .expect("fixture missing; run scripts/make-test-documents.ps1 first");
+    let engine = WindowsOcrEngine::from_language("ja")
+        .expect("Japanese OCR language pack unavailable");
+
+    let readings = engine.recognize_readings(&png).unwrap();
+
+    let texts: Vec<String> = readings
+        .iter()
+        .map(|reading| reading.text().replace(' ', "").trim().to_string())
+        .collect();
+    assert_eq!(texts, ["納入元はアルファです", "納入元はアルフアです"]);
+    assert_eq!(readings[0], engine.recognize(&png).unwrap());
+}
+
+#[test]
+fn one_reading_is_returned_when_no_kana_size_was_corrected() {
+    let png = std::fs::read(fixture("ocr-hello.png"))
+        .expect("fixture missing; run scripts/make-test-documents.ps1 first");
+    let engine = WindowsOcrEngine::from_language("ja")
+        .expect("Japanese OCR language pack unavailable");
+
+    let readings = engine.recognize_readings(&png).unwrap();
+
+    assert_eq!(readings, [engine.recognize(&png).unwrap()]);
+}
+
+#[test]
 fn rejects_non_png_bytes() {
     let engine = WindowsOcrEngine::from_user_profile_languages()
         .expect("Windows OCR engine unavailable");

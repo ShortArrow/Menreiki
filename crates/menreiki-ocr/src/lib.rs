@@ -24,4 +24,12 @@ pub enum OcrError {
 pub trait OcrEngine {
     /// Returns the lines and words found in `png`, with rects in pixels of that image.
     fn recognize(&self, png: &[u8]) -> Result<PageOcr, OcrError>;
+
+    /// Returns every reading of one page image, with the first being the one
+    /// [`Self::recognize`] returns, which may already be corrected. Any others,
+    /// if present, are the same page with other text, such as the engine's own
+    /// text before a correction; by default there is only that first one.
+    fn recognize_readings(&self, png: &[u8]) -> Result<Vec<PageOcr>, OcrError> {
+        Ok(vec![self.recognize(png)?])
+    }
 }

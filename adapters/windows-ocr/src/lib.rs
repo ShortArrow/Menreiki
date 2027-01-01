@@ -60,6 +60,23 @@ impl WindowsOcrEngine {
 
 impl OcrEngine for WindowsOcrEngine {
     fn recognize(&self, png: &[u8]) -> Result<PageOcr, OcrError> {
+        Ok(with_printed_kana_sizes(self.read(png)?))
+    }
+
+    fn recognize_readings(&self, png: &[u8]) -> Result<Vec<PageOcr>, OcrError> {
+        let as_read = self.read(png)?;
+        let corrected = with_printed_kana_sizes(as_read.clone());
+        if corrected == as_read {
+            return Ok(vec![corrected]);
+        }
+        Ok(vec![corrected, as_read])
+    }
+}
+
+impl WindowsOcrEngine {
+    /// Returns the page with the engine's own text, before kana sizes are
+    /// corrected, in pixels of the supplied image.
+    fn read(&self, png: &[u8]) -> Result<PageOcr, OcrError> {
         let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png)
             .map_err(|error| OcrError::InvalidImage(error.to_string()))?
             .into_rgba8();
@@ -88,9 +105,7 @@ impl OcrEngine for WindowsOcrEngine {
             lines: rescale_lines(lines, 1.0 / scale),
         })
     }
-}
 
-impl WindowsOcrEngine {
     fn recognize_bitmap(&self, rgba: &image::RgbaImage) -> windows::core::Result<Vec<OcrLine>> {
         let bitmap = software_bitmap_from_rgba(rgba)?;
         let result = self.engine.RecognizeAsync(&bitmap)?.get()?;
@@ -110,7 +125,6 @@ impl WindowsOcrEngine {
                     },
                 });
             }
-            kana_size::restore_kana_size(&mut words);
             lines.push(OcrLine {
                 text: compose_line_text(&words),
                 words,
@@ -118,6 +132,14 @@ impl WindowsOcrEngine {
         }
         Ok(lines)
     }
+}
+
+fn with_printed_kana_sizes(mut page: PageOcr) -> PageOcr {
+    for line in &mut page.lines {
+        kana_size::restore_kana_size(&mut line.words);
+        line.text = compose_line_text(&line.words);
+    }
+    page
 }
 
 fn software_bitmap_from_rgba(rgba: &image::RgbaImage) -> windows::core::Result<SoftwareBitmap> {

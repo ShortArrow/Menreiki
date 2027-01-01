@@ -4,7 +4,7 @@
 //! appear. A Pass verdict means the configured checks found nothing — it is
 //! a statement about the checks, never a guarantee of absolute safety.
 
-use menreiki_core::{LineBreakPart, PageOcr, Rect};
+use menreiki_core::{Finding, LineBreakPart, PageOcr, Rect};
 use menreiki_detect::detect_page;
 use menreiki_lang_ja::literal_rule;
 use serde::Serialize;
@@ -47,21 +47,27 @@ pub struct AuditReport {
     pub residuals: Vec<Residual>,
 }
 
-/// Searches every page's OCR for every deny term.
-pub fn audit_pages(pages: &[PageOcr], deny_terms: &[String]) -> AuditReport {
+/// Searches every reading of every page for every deny term. Each input
+/// element contains the readings of one page. A term found at the same place
+/// in several readings of a page is reported once.
+pub fn audit_pages(pages: &[Vec<PageOcr>], deny_terms: &[String]) -> AuditReport {
     let mut residuals = Vec::new();
     for term in deny_terms {
         let rule = [literal_rule("residual", term)];
         for (page_index, page) in pages.iter().enumerate() {
-            for finding in detect_page(page, &rule) {
-                residuals.push(Residual {
-                    page: page_index as u32 + 1,
-                    term: term.clone(),
-                    text: finding.text,
-                    rect: finding.rect,
-                    line_break: finding.line_break,
-                });
+            let mut found: Vec<Finding> = Vec::new();
+            for reading in page {
+                let mut more = detect_page(reading, &rule);
+                more.retain(|finding| !found.iter().any(|known| same_place(known, finding)));
+                found.extend(more);
             }
+            residuals.extend(found.into_iter().map(|finding| Residual {
+                page: page_index as u32 + 1,
+                term: term.clone(),
+                text: finding.text,
+                rect: finding.rect,
+                line_break: finding.line_break,
+            }));
         }
     }
     AuditReport {
@@ -74,6 +80,10 @@ pub fn audit_pages(pages: &[PageOcr], deny_terms: &[String]) -> AuditReport {
         page_count: pages.len(),
         residuals,
     }
+}
+
+fn same_place(a: &Finding, b: &Finding) -> bool {
+    a.rect == b.rect && a.line_break == b.line_break
 }
 
 #[cfg(test)]
@@ -103,8 +113,8 @@ mod tests {
     #[test]
     fn residual_term_fails_the_audit_with_its_location() {
         let pages = vec![
-            page_with_line("nothing here"),
-            page_with_line("contact taro@example.com now"),
+            vec![page_with_line("nothing here")],
+            vec![page_with_line("contact taro@example.com now")],
         ];
         let terms = vec!["taro@example.com".to_string()];
 
@@ -118,7 +128,7 @@ mod tests {
 
     #[test]
     fn clean_pages_pass() {
-        let pages = vec![page_with_line("nothing sensitive")];
+        let pages = vec![vec![page_with_line("nothing sensitive")]];
         let terms = vec!["株式会社アルファ".to_string()];
 
         let report = audit_pages(&pages, &terms);
@@ -149,10 +159,60 @@ mod tests {
             lines: vec![line("納入元はガンマ電子", 10.0), line("工業とする", 40.0)],
         };
 
-        let report = audit_pages(&[page], &["ガンマ電子工業".to_string()]);
+        let report = audit_pages(&[vec![page]], &["ガンマ電子工業".to_string()]);
 
         assert_eq!(report.verdict, Verdict::Fail);
         assert_eq!(report.residuals.len(), 2);
         assert!(report.residuals.iter().all(|residual| residual.line_break.is_some()));
+    }
+
+    // PRD 15.1: 監査は、エンジンが返したままの読みと、かなの大きさを判定し直した読みの
+    // 両方で禁止語を探す。どちらかで見つかれば不合格である。
+    #[test]
+    fn a_term_in_either_reading_of_a_page_fails_the_audit() {
+        let corrected = page_with_line("納入元はアルファです");
+        let as_read = page_with_line("納入元はアルフアです");
+        let pages = vec![vec![page_with_line("表紙")], vec![corrected, as_read]];
+
+        for term in ["アルファ", "アルフア"] {
+            let report = audit_pages(&pages, &[term.to_string()]);
+
+            assert_eq!(report.verdict, Verdict::Fail, "{term}");
+            assert_eq!(report.residuals.len(), 1, "{term}");
+            assert_eq!(report.residuals[0].page, 2, "{term}");
+            assert_eq!(report.page_count, 2, "{term}");
+        }
+    }
+
+    // PRD 15.1: 同じ語が同じ位置で両方の読みに見つかった場合は、一つの残存として報告する。
+    #[test]
+    fn a_term_at_one_place_in_both_readings_is_one_residual() {
+        let corrected = page_with_line("東京のアルファ");
+        let as_read = page_with_line("東京のアルフア");
+
+        let report = audit_pages(&[vec![corrected, as_read]], &["東京".to_string()]);
+
+        assert_eq!(report.residuals.len(), 1);
+    }
+
+    #[test]
+    fn a_term_twice_in_one_word_stays_two_residuals() {
+        let page = page_with_line("123/123");
+
+        let report = audit_pages(&[vec![page.clone(), page]], &["123".to_string()]);
+
+        assert_eq!(report.residuals.len(), 2);
+    }
+
+    #[test]
+    fn a_term_at_two_places_stays_two_residuals() {
+        let mut page = page_with_line("東京");
+        let mut lower = page.lines[0].clone();
+        lower.words[0].rect.y = 500.0;
+        page.lines.push(lower);
+
+        let report = audit_pages(&[vec![page.clone(), page]], &["東京".to_string()]);
+
+        assert_eq!(report.residuals.len(), 2);
     }
 }
