@@ -16,11 +16,18 @@ use serde::Deserialize;
 /// A parsed policy document.
 #[derive(Debug, Deserialize)]
 pub struct Policy {
-    /// Rules, expanded in this order; [`plan_page_edits`] then drops edits mostly covered by a larger one.
+    /// Rules are expanded in this order; [`plan_page_edits`] then drops an edit mostly covered by a kept edit at least as large, and masks or erases the part of it outside that edit.
     pub rules: Vec<Rule>,
 }
 
 impl Policy {
+    /// Returns whether any rule has an action other than keep.
+    pub fn has_edits(&self) -> bool {
+        self.rules
+            .iter()
+            .any(|rule| !matches!(rule.action, Action::Keep))
+    }
+
     /// Number of rules that transform a fixed page region (`match.region`
     /// with any action but `keep`). The re-OCR audit only checks deny terms
     /// built from text and category rules, so these regions are never
@@ -38,7 +45,7 @@ impl Policy {
 /// One policy rule: what to match and what to do to every match.
 #[derive(Debug, Deserialize)]
 pub struct Rule {
-    /// Optional label for the rule; not used when planning edits.
+    /// Optional label shown with the rule number in errors; it does not affect planning.
     #[serde(default)]
     pub name: Option<String>,
     /// What the rule applies to.
@@ -113,12 +120,27 @@ pub fn parse_policy(yaml: &str) -> Result<Policy, PolicyError> {
 pub enum PlanError {
     #[error("unknown page scope keyword: {0} (expected \"all\" or a page list)")]
     UnknownPageScope(String),
+    /// A rule that processes an area encounters a NaN position or size and is refused, since skipping it leaves the area unhidden.
+    #[error("{rule}: position or size is not a number (x {}, y {}, width {}, height {})", .rect.x, .rect.y, .rect.width, .rect.height)]
+    NotANumber { rule: String, rect: Rect },
+    /// EmptyRegion means a rule's region has zero or negative width or height.
+    #[error("{rule}: region width and height must be greater than 0 (x {}, y {}, width {}, height {})", .rect.x, .rect.y, .rect.width, .rect.height)]
+    EmptyRegion { rule: String, rect: Rect },
+    /// A rule's region covers no pixels on any page it applies to, so it would hide nothing.
+    #[error("{rule}: region covers no part of any page it applies to (x {}, y {}, width {}, height {})", .rect.x, .rect.y, .rect.width, .rect.height)]
+    OffEveryPage { rule: String, rect: Rect },
+    /// A finding that a rule would process covers no part of its page, so nothing would be hidden.
+    #[error("{rule}: a finding on page {page} covers no part of that page (x {}, y {}, width {}, height {})", .rect.x, .rect.y, .rect.width, .rect.height)]
+    FindingOffPage { rule: String, page: usize, rect: Rect },
 }
 
 /// Expands a policy into one edit list per page.
 ///
 /// `findings_pages` must be indexed by 0-based page like `ocr_pages`; page
 /// numbers inside the policy are 1-based, matching what the user sees.
+/// Returns an error if a region rule other than keep has an unknown page scope keyword, or if a rule other than keep has or matches an area with a NaN position or size, even if its page scope matches no pages.
+/// Also returns an error when a non-keep rule's region has zero or negative width or height.
+/// Also returns an error when the region of a non-keep region rule covers no part of any page it applies to, including when none of its listed pages exists, or when a finding to be processed covers no part of its page.
 pub fn plan_page_edits(
     policy: &Policy,
     ocr_pages: &[PageOcr],
@@ -133,9 +155,26 @@ pub fn plan_page_edits(
         .map(menreiki_core::merge_row_fragments)
         .collect();
 
-    for rule in &policy.rules {
+    for (rule_index, rule) in policy.rules.iter().enumerate() {
         let Some(style) = edit_style(&rule.action) else {
             continue;
+        };
+        let drawable = |rect: &Rect| {
+            bounded_rect(rect).ok_or_else(|| PlanError::NotANumber {
+                rule: rule_label(rule_index, rule),
+                rect: *rect,
+            })
+        };
+        let found_on = |page_index: usize, rect: &Rect| {
+            let bounded = drawable(rect)?;
+            if !covers_part_of(&bounded, &ocr_pages[page_index]) {
+                return Err(PlanError::FindingOffPage {
+                    rule: rule_label(rule_index, rule),
+                    page: page_index + 1,
+                    rect: *rect,
+                });
+            }
+            Ok(bounded)
         };
 
         if let Some(category) = &rule.r#match.category {
@@ -145,7 +184,7 @@ pub fn plan_page_edits(
                 }
                 for finding in findings.iter().filter(|f| &f.category == category) {
                     plans[page_index].push(PageEdit {
-                        rect: finding.rect,
+                        rect: found_on(page_index, &finding.rect)?,
                         style: style.clone(),
                     });
                 }
@@ -157,7 +196,7 @@ pub fn plan_page_edits(
             for (page_index, ocr) in merged.iter().enumerate() {
                 for finding in detect_page(ocr, &literal) {
                     plans[page_index].push(PageEdit {
-                        rect: finding.rect,
+                        rect: found_on(page_index, &finding.rect)?,
                         style: style.clone(),
                     });
                 }
@@ -177,7 +216,7 @@ pub fn plan_page_edits(
                     strip_ws(&f.text) == needle && !covers_whole_page(&f.rect, page)
                 }) {
                     plans[page_index].push(PageEdit {
-                        rect: finding.rect,
+                        rect: found_on(page_index, &finding.rect)?,
                         style: style.clone(),
                     });
                 }
@@ -185,14 +224,29 @@ pub fn plan_page_edits(
         }
 
         if let Some(region) = &rule.r#match.region {
+            let bounded = drawable(region)?;
+            if region.width <= 0.0 || region.height <= 0.0 {
+                return Err(PlanError::EmptyRegion {
+                    rule: rule_label(rule_index, rule),
+                    rect: *region,
+                });
+            }
             let scope = rule.r#match.pages.clone();
-            for page_index in 0..plans.len() {
+            let mut reaches_a_page = false;
+            for (page_index, page) in ocr_pages.iter().enumerate() {
                 if scope_contains(&scope, page_index as u16 + 1)? {
+                    reaches_a_page |= covers_part_of(&bounded, page);
                     plans[page_index].push(PageEdit {
-                        rect: *region,
+                        rect: bounded,
                         style: style.clone(),
                     });
                 }
+            }
+            if !reaches_a_page {
+                return Err(PlanError::OffEveryPage {
+                    rule: rule_label(rule_index, rule),
+                    rect: *region,
+                });
             }
         }
     }
@@ -201,6 +255,13 @@ pub fn plan_page_edits(
         .zip(ocr_pages)
         .map(|(edits, page)| suppress_covered_edits(edits, page))
         .collect())
+}
+
+fn rule_label(index: usize, rule: &Rule) -> String {
+    match &rule.name {
+        Some(name) => format!("rule {} ({name})", index + 1),
+        None => format!("rule {}", index + 1),
+    }
 }
 
 fn strip_ws(text: &str) -> String {
@@ -216,19 +277,26 @@ fn covers_whole_page(rect: &Rect, page: &PageOcr) -> bool {
         && rect.height >= page.height as f32 * 0.85
 }
 
+/// This reports whether the rectangle, rounded outward to whole pixels, covers at least one pixel of the page.
+fn covers_part_of(rect: &Rect, page: &PageOcr) -> bool {
+    let on = |start: f32, size: f32, limit: u32| {
+        start.max(0.0).floor() < (start + size).ceil().min(limit as f32)
+    };
+    on(rect.x, rect.width, page.width) && on(rect.y, rect.height, page.height)
+}
+
 /// The share of an edit that must lie under a larger one to count as wholly
 /// covered. It is a little below 1 because of rounding.
 const ALL_COVERED: f32 = 0.999;
 
-/// Drops edits whose rect is mostly covered by a larger edit on the same
-/// page. Nested matches (犬芝重工業株式会社 and 芝重工業) would otherwise both
-/// draw, the smaller one re-erasing part of the larger one's replacement and
-/// leaving mixed glyph sizes inside a single box.
-///
-/// The upright boxes of neighbouring rows of a turned page can overlap, so
-/// there an edit must also be mostly covered when both are compared as
-/// [`PageOcr::level`] gives them. An edit wholly covered in the picture is
-/// always dropped.
+/// Nested matches (犬芝重工業株式会社 and 芝重工業) are reduced to one kept edit to avoid mixed glyph sizes inside a single box.
+/// An edit at least 70% covered by one kept edit of equal or larger area is dropped.
+/// On a turned page the upright boxes of neighbouring rows can overlap, so there the edit is dropped only if the same kept edit also covers at least 70% of it when both are compared as [`PageOcr::level`] gives them.
+/// An edit wholly covered in the picture is dropped even if the levelled boxes cover less.
+/// The part of a dropped edit outside the edit that covers it is masked if the dropped edit masked, erased otherwise, and never given a replacement value.
+/// Leftovers come before every kept edit, and among themselves in the order their edits were dropped (largest area first, equal areas in expansion order).
+/// A leftover can be thinner than a pixel and is still kept.
+/// Expects each rect to come from `bounded_rect`, so all its numbers are finite.
 fn suppress_covered_edits(edits: Vec<PageEdit>, page: &PageOcr) -> Vec<PageEdit> {
     let area = |rect: &Rect| rect.width * rect.height;
     let overlap = |a: &Rect, b: &Rect| {
@@ -241,22 +309,80 @@ fn suppress_covered_edits(edits: Vec<PageEdit>, page: &PageOcr) -> Vec<PageEdit>
     let mut ordered = edits;
     ordered.sort_by(|a, b| {
         area(&b.rect)
-            .partial_cmp(&area(&a.rect))
-            .unwrap_or(std::cmp::Ordering::Equal)
+            .total_cmp(&area(&a.rect))
     });
     let mut kept: Vec<PageEdit> = Vec::new();
+    let mut leftovers: Vec<PageEdit> = Vec::new();
     for edit in ordered {
-        let covered = kept.iter().any(|previous| {
+        let cover = kept.iter().find(|previous| {
             let in_picture = covered_share(&previous.rect, &edit.rect);
             in_picture >= ALL_COVERED
                 || in_picture >= 0.7
                     && covered_share(&page.level(previous.rect), &page.level(edit.rect)) >= 0.7
         });
-        if !covered {
-            kept.push(edit);
+        match cover {
+            None => kept.push(edit),
+            Some(cover) => {
+                let style = match edit.style {
+                    EditStyle::Mask => EditStyle::Mask,
+                    _ => EditStyle::Erase,
+                };
+                leftovers.extend(
+                    rect_outside(&edit.rect, &cover.rect)
+                        .into_iter()
+                        .map(|rect| PageEdit { rect, style: style.clone() }),
+                );
+            }
         }
     }
-    kept
+    // Kept edits fill their whole rect, so drawing them after the leftovers
+    // keeps their values on top.
+    leftovers.extend(kept);
+    leftovers
+}
+
+/// Returns the rect with each finite or infinite edge beyond 1e7 pixels from the origin moved to that distance, or `None` if a coordinate or size is NaN.
+/// An infinite size runs from the start to that bound, so `x = -inf` with `width = +inf` spans the whole row; a rect already within the bound is returned unchanged.
+fn bounded_rect(rect: &Rect) -> Option<Rect> {
+    const FAR: f32 = 1.0e7;
+    let span = |start: f32, size: f32| {
+        if start.is_nan() || size.is_nan() {
+            return None;
+        }
+        let end = if size.is_infinite() { size } else { start + size };
+        if start.abs() <= FAR && end.abs() <= FAR {
+            return Some((start, size));
+        }
+        let start = start.clamp(-FAR, FAR);
+        Some((start, end.clamp(-FAR, FAR) - start))
+    };
+    let (x, width) = span(rect.x, rect.width)?;
+    let (y, height) = span(rect.y, rect.height)?;
+    Some(Rect { x, y, width, height })
+}
+
+/// The parts of `rect` outside `cover` are up to four rects (full-height strips left and right of `cover`, then strips above and below within `cover`'s width).
+fn rect_outside(rect: &Rect, cover: &Rect) -> Vec<Rect> {
+    let (left, right) = (rect.x, rect.x + rect.width);
+    let (top, bottom) = (rect.y, rect.y + rect.height);
+    let inner_left = cover.x.max(left).min(right);
+    let inner_right = (cover.x + cover.width).max(left).min(right);
+    let inner_top = cover.y.max(top).min(bottom);
+    let inner_bottom = (cover.y + cover.height).max(top).min(bottom);
+    [
+        Rect { x: left, y: top, width: inner_left - left, height: rect.height },
+        Rect { x: inner_right, y: top, width: right - inner_right, height: rect.height },
+        Rect { x: inner_left, y: top, width: inner_right - inner_left, height: inner_top - top },
+        Rect {
+            x: inner_left,
+            y: inner_bottom,
+            width: inner_right - inner_left,
+            height: bottom - inner_bottom,
+        },
+    ]
+    .into_iter()
+    .filter(|strip| strip.width > 0.0 && strip.height > 0.0)
+    .collect()
 }
 
 fn edit_style(action: &Action) -> Option<EditStyle> {
@@ -585,6 +711,20 @@ rules:
         assert_eq!(edits[0].style, EditStyle::Mask);
     }
 
+    // PRD 13.1: 「覆う編集の外側に残る当該編集の領域は引き続き処理し、当該編集がマスクなら黒塗りにし」
+    #[test]
+    fn the_part_outside_the_cover_is_masked_on_a_turned_page() {
+        let cover = Rect { x: 400.0, y: 400.0, width: 300.0, height: 120.0 };
+        let name = Rect { x: 590.0, y: 430.0, width: 140.0, height: 60.0 };
+
+        let edits = edits_of_drawn_boxes(&[name, cover], &["mask"]);
+
+        let rects: Vec<Rect> = edits.iter().map(|edit| edit.rect).collect();
+        let outside = Rect { x: 700.0, y: 430.0, width: 30.0, height: 60.0 };
+        assert_eq!(rects, [outside, cover]);
+        assert_eq!(edits[0].style, EditStyle::Mask);
+    }
+
     #[test]
     fn an_unlocated_whole_page_finding_never_blacks_the_page() {
         let policy = parse_policy(
@@ -816,5 +956,342 @@ rules:
         assert!(edits
             .iter()
             .all(|edit| matches!(&edit.style, EditStyle::ReplaceText { text, .. } if text == "取引先A")));
+    }
+
+    #[test]
+    fn the_part_a_covering_edit_leaves_out_is_still_edited() {
+        // The larger box covers 80% of the smaller one. Its other 20% (x 100
+        // to 120) held text the smaller edit was meant to hide.
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 20, y: 0, width: 100, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plans = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap();
+
+        let edited = |x: f32, y: f32| {
+            plans[0].iter().any(|edit| {
+                let r = edit.rect;
+                x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height
+            })
+        };
+        for x in [20.0, 60.0, 101.0, 110.0, 119.0] {
+            assert!(edited(x, 10.0), "x {x} left readable: {:?}", plans[0]);
+        }
+        assert!(
+            plans[0].iter().all(|edit| edit.rect.x >= 100.0
+                || matches!(&edit.style, EditStyle::ReplaceText { text, .. } if text == "A社")),
+            "the replacement is painted over: {:?}",
+            plans[0]
+        );
+    }
+
+    #[test]
+    fn a_leftover_does_not_paint_over_a_neighbouring_value() {
+        // The mask is mostly inside A; its leftover (x 100 to 115) lies under
+        // B, which already hides that text and must stay readable as B.
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 100, y: 0, width: 60, height: 20 } }\n    action: { type: replace, value: B社 }\n  - match: { region: { x: 40, y: 0, width: 75, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plans = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap();
+
+        let b = plans[0]
+            .iter()
+            .rposition(|edit| matches!(&edit.style, EditStyle::ReplaceText { text, .. } if text == "B社"))
+            .expect("B is drawn");
+        assert!(
+            plans[0][b + 1..].iter().all(|edit| edit.rect.x + edit.rect.width <= 100.0
+                || edit.rect.x >= 160.0),
+            "an edit drawn after B covers it: {:?}",
+            plans[0]
+        );
+    }
+
+    #[test]
+    fn a_leftover_on_any_side_keeps_its_edits_kind() {
+        let strips = |dropped: &str, x: u32| {
+            let policy = parse_policy(&format!(
+                "rules:\n  - match: {{ region: {{ x: 20, y: 20, width: 100, height: 100 }} }}\n    action: {{ type: replace, value: A社 }}\n  - match: {{ region: {{ x: {x}, y: {x}, width: 100, height: 100 }} }}\n    action: {dropped}\n",
+            ))
+            .unwrap();
+            let mut plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]])
+                .unwrap()
+                .remove(0);
+            plan.retain(|edit| !matches!(edit.style, EditStyle::ReplaceText { .. }));
+            plan.sort_by(|a, b| (a.rect.x, a.rect.y).partial_cmp(&(b.rect.x, b.rect.y)).unwrap());
+            plan
+        };
+        let rect = |x: f32, y: f32, width: f32, height: f32| Rect { x, y, width, height };
+
+        // Up and left of the cover: a replacement's leftover is erased.
+        let erased = strips("{ type: replace, value: B社 }", 10);
+        assert_eq!(
+            erased.iter().map(|edit| edit.rect).collect::<Vec<_>>(),
+            vec![rect(10.0, 10.0, 10.0, 100.0), rect(20.0, 10.0, 90.0, 10.0)]
+        );
+        assert!(erased.iter().all(|edit| edit.style == EditStyle::Erase));
+
+        // Down and right of the cover: a mask's leftover is masked.
+        let masked = strips("{ type: mask }", 30);
+        assert_eq!(
+            masked.iter().map(|edit| edit.rect).collect::<Vec<_>>(),
+            vec![rect(30.0, 120.0, 90.0, 10.0), rect(120.0, 30.0, 10.0, 100.0)]
+        );
+        assert!(masked.iter().all(|edit| edit.style == EditStyle::Mask));
+    }
+
+    #[test]
+    fn leftovers_are_drawn_largest_dropped_edit_first() {
+        // Both later edits are dropped under the first. The smaller one is
+        // expanded first, yet the larger mask's leftover comes before it.
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 50, y: 0, width: 55, height: 20 } }\n    action: { type: replace, value: B社 }\n  - match: { region: { x: 20, y: 0, width: 100, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        let styles: Vec<&EditStyle> = plan.iter().map(|edit| &edit.style).collect();
+        assert_eq!(styles.len(), 3, "{plan:?}");
+        assert_eq!(styles[0], &EditStyle::Mask);
+        assert_eq!(styles[1], &EditStyle::Erase);
+        assert!(matches!(styles[2], EditStyle::ReplaceText { text, .. } if text == "A社"));
+    }
+
+    #[test]
+    fn a_region_running_to_infinity_is_still_masked() {
+        // The renderer draws such a region up to the page edge.
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: .inf, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert_eq!(plan[0].style, EditStyle::Mask);
+        let r = plan[0].rect;
+        assert!([r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()), "{r:?}");
+        assert!(r.x <= 0.0 && r.x + r.width >= 100_000.0, "{r:?}");
+    }
+
+    #[test]
+    fn of_two_equal_sized_edits_the_first_still_wins() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 183.9, y: 0, width: 97.2, height: 20 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 185.5, y: 0, width: 97.2, height: 20 } }\n    action: { type: replace, value: B社 }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert!(
+            plan.iter().any(|edit| matches!(&edit.style, EditStyle::ReplaceText { text, .. } if text == "A社")),
+            "{plan:?}"
+        );
+    }
+
+    #[test]
+    fn a_region_from_minus_to_plus_infinity_masks_the_whole_row() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: -.inf, y: 0, width: .inf, height: 20 } }\n    action: { type: mask }\n  - match: { region: { x: 10, y: 0, width: 50, height: 20 } }\n    action: { type: replace, value: A社 }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        let r = plan[0].rect;
+        assert_eq!(plan[0].style, EditStyle::Mask, "{plan:?}");
+        assert!(r.x.is_finite() && r.width.is_finite() && r.x <= 0.0 && r.x + r.width >= 100_000.0, "{r:?}");
+    }
+
+    #[test]
+    fn a_region_with_a_non_number_is_refused_by_name() {
+        for region in [
+            "{ x: .nan, y: 0, width: 200, height: 20 }",
+            "{ x: 0, y: .nan, width: 200, height: 20 }",
+            "{ x: 0, y: 0, width: .nan, height: 20 }",
+            "{ x: 0, y: 0, width: 200, height: .nan }",
+        ] {
+            let policy = parse_policy(&format!(
+                "rules:\n  - match: {{ text: one }}\n    action: {{ type: mask }}\n  - name: footer\n    match: {{ region: {region}, pages: [9] }}\n    action: {{ type: mask }}\n",
+            ))
+            .unwrap();
+
+            let error = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]])
+                .expect_err(region)
+                .to_string();
+
+            assert!(error.contains("rule 2 (footer)"), "{error}");
+            assert!(error.contains("NaN"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_finding_with_a_non_number_is_refused_too() {
+        let policy =
+            parse_policy("rules:\n  - match: { category: email }\n    action: { type: mask }\n").unwrap();
+        let mut found = email_finding();
+        found.rect.x = f32::NAN;
+
+        let error = plan_page_edits(&policy, &[page_with_text("one")], &[vec![found]])
+            .expect_err("the finding cannot be hidden")
+            .to_string();
+
+        assert!(error.contains("rule 1"), "{error}");
+    }
+
+    #[test]
+    fn a_finite_region_far_outside_the_page_is_bounded() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: -1.0e9, y: 0, width: 2.0e9, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert_eq!(plan[0].rect, Rect { x: -1.0e7, y: 0.0, width: 2.0e7, height: 20.0 });
+    }
+
+    #[test]
+    fn leftovers_of_equal_sized_edits_keep_the_rule_order() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 30, y: 0, width: 80, height: 20 } }\n    action: { type: remove }\n  - match: { region: { x: 25, y: 0, width: 80, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert_eq!(plan.len(), 3, "{plan:?}");
+        assert_eq!(plan[0].style, EditStyle::Erase);
+        assert_eq!(plan[1].style, EditStyle::Mask);
+    }
+
+    #[test]
+    fn a_dropped_edit_leaves_three_parts_when_it_sticks_out_on_three_sides() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 10, y: 2, width: 80, height: 98 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 0, y: 0, width: 100, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        let masked: Vec<Rect> = plan
+            .iter()
+            .filter(|edit| edit.style == EditStyle::Mask)
+            .map(|edit| edit.rect)
+            .collect();
+        assert_eq!(
+            masked,
+            vec![
+                Rect { x: 0.0, y: 0.0, width: 10.0, height: 20.0 },
+                Rect { x: 90.0, y: 0.0, width: 10.0, height: 20.0 },
+                Rect { x: 10.0, y: 0.0, width: 80.0, height: 2.0 },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_leftover_thinner_than_a_pixel_is_still_edited() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: 0, y: 0, width: 100, height: 30 } }\n    action: { type: replace, value: A社 }\n  - match: { region: { x: 0, y: 0, width: 100.5, height: 20 } }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert_eq!(plan.len(), 2, "{plan:?}");
+        assert_eq!(plan[0].style, EditStyle::Mask);
+        assert_eq!(plan[0].rect, Rect { x: 100.0, y: 0.0, width: 0.5, height: 20.0 });
+    }
+
+    #[test]
+    fn a_keep_rule_with_a_non_number_region_is_not_refused() {
+        let policy = parse_policy(
+            "rules:\n  - match: { region: { x: .nan, y: 0, width: 200, height: 20 } }\n    action: { type: keep }\n",
+        )
+        .unwrap();
+
+        let plan = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]).unwrap().remove(0);
+
+        assert!(plan.is_empty(), "{plan:?}");
+    }
+
+    #[test]
+    fn a_region_without_a_positive_size_is_refused_by_name() {
+        for region in [
+            "{ x: 10.5, y: 10, width: 0, height: 20 }",
+            "{ x: 10, y: 10, width: 20, height: -5 }",
+        ] {
+            let policy = parse_policy(&format!(
+                "rules:\n  - name: footer\n    match: {{ region: {region} }}\n    action: {{ type: mask }}\n",
+            ))
+            .unwrap();
+
+            let error = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]])
+                .expect_err(region)
+                .to_string();
+
+            assert!(error.contains("rule 1 (footer)"), "{error}");
+            assert!(error.contains("greater than 0"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_region_that_reaches_no_page_is_refused_by_name() {
+        for region in [
+            "{ x: 1000, y: 0, width: 50, height: 20 }",
+            "{ x: 0, y: -20, width: 50, height: 20 }",
+            "{ x: -.inf, y: 0, width: 50, height: 20 }",
+        ] {
+            let policy = parse_policy(&format!(
+                "rules:\n  - name: footer\n    match: {{ region: {region} }}\n    action: {{ type: mask }}\n",
+            ))
+            .unwrap();
+
+            let error = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]])
+                .expect_err(region)
+                .to_string();
+
+            assert!(error.contains("rule 1 (footer)"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_region_is_checked_only_against_the_pages_it_applies_to() {
+        let mut short = page_with_text("one");
+        short.height = 500;
+        let pages = [page_with_text("one"), short];
+        let plan = |scope: &str| {
+            let policy = parse_policy(&format!(
+                "rules:\n  - match: {{ region: {{ x: 0, y: 900, width: 1000, height: 100 }}, pages: {scope} }}\n    action: {{ type: mask }}\n",
+            ))
+            .unwrap();
+            plan_page_edits(&policy, &pages, &[vec![], vec![]])
+        };
+
+        assert!(plan("all").is_ok(), "the tall page has this footer");
+        assert!(plan("[1, 9]").is_ok(), "one of its pages exists");
+        assert!(plan("[2]").is_err(), "the short page has no such footer");
+        assert!(plan("[9]").is_err(), "there is no such page");
+        assert!(plan("[]").is_err(), "it names no page");
+    }
+
+    #[test]
+    fn a_finding_that_covers_no_part_of_its_page_is_refused_by_name() {
+        let policy = parse_policy(
+            "rules:\n  - name: mail\n    match: { category: email }\n    action: { type: mask }\n",
+        )
+        .unwrap();
+        let mut off = email_finding();
+        off.rect.x = 1000.0;
+
+        let error = plan_page_edits(&policy, &[page_with_text("one")], &[vec![off]])
+            .expect_err("the finding cannot be hidden")
+            .to_string();
+
+        assert!(error.contains("rule 1 (mail)"), "{error}");
+        assert!(error.contains("page 1"), "{error}");
     }
 }

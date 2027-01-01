@@ -31,6 +31,13 @@ pub fn load_font(path: &Path) -> Result<FontVec, EditError> {
     FontVec::try_from_vec_and_index(bytes, 0).map_err(|error| EditError::Font(error.to_string()))
 }
 
+/// Returns a PNG page image's pixel width and height from its header without decoding pixels.
+pub fn page_image_size(png: &[u8]) -> Result<(u32, u32), EditError> {
+    image::ImageReader::with_format(Cursor::new(png), image::ImageFormat::Png)
+        .into_dimensions()
+        .map_err(|error| EditError::Decode(error.to_string()))
+}
+
 /// Applies planned edits to a PNG page image and returns the edited PNG.
 ///
 /// Edits outside the image are clipped; `font` is only required when an

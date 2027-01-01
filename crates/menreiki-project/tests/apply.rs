@@ -155,3 +155,99 @@ rules:
     assert!(region.iter().all(|p| *p != RED));
     assert!(region.iter().any(|p| p.0[0] < 128));
 }
+
+#[test]
+fn a_region_that_is_not_a_number_stops_apply_before_anything_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_fixture(&tmp);
+    let good = parse_policy("rules:\n  - match: { category: email }\n    action: { type: mask }\n").unwrap();
+    apply(&project_dir, &good, Path::new("unused-font")).unwrap();
+    let saved = |path: &Path| fs::read(path).unwrap();
+    let plan = saved(&plan_path(&project_dir));
+    let render = saved(&page_render_path(&project_dir, 0));
+
+    let bad = parse_policy(
+        "rules:\n  - match: { category: email }\n    action: { type: remove }\n  - match: { region: { x: .nan, y: 0, width: 10, height: 10 } }\n    action: { type: mask }\n",
+    )
+    .unwrap();
+    apply(&project_dir, &bad, Path::new("unused-font")).expect_err("the region cannot be hidden");
+
+    assert_eq!(saved(&plan_path(&project_dir)), plan);
+    assert_eq!(saved(&page_render_path(&project_dir, 0)), render);
+}
+
+#[test]
+fn page_images_of_another_size_than_the_ocr_result_stop_apply() {
+    // `analyze --only render --dpi N` replaces the images and leaves the OCR
+    // result and the findings with positions of the old size.
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_fixture(&tmp);
+    let earlier_render = page_render_path(&project_dir, 0);
+    fs::create_dir_all(earlier_render.parent().unwrap()).unwrap();
+    fs::write(&earlier_render, b"earlier run").unwrap();
+
+    for size in [50, 200] {
+        fs::write(page_image_path(&project_dir, 1), red_png(size, size)).unwrap();
+        for matcher in ["category: email", "text: clean", "region: { x: 0, y: 0, width: 9, height: 9 }"] {
+            let policy = parse_policy(&format!(
+                "rules:\n  - match: {{ {matcher} }}\n    action: {{ type: mask }}\n",
+            ))
+            .unwrap();
+
+            let error = apply(&project_dir, &policy, Path::new("unused-font"))
+                .expect_err(matcher)
+                .to_string();
+
+            assert!(error.contains("page 2"), "{error}");
+            assert!(!plan_path(&project_dir).exists());
+            assert_eq!(fs::read(&earlier_render).unwrap(), b"earlier run");
+        }
+    }
+}
+
+#[test]
+fn the_size_error_names_the_full_analysis_and_warns_against_a_narrower_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_fixture(&tmp);
+    fs::write(page_image_path(&project_dir, 1), red_png(50, 50)).unwrap();
+    let policy =
+        parse_policy("rules:\n  - match: { category: email }\n    action: { type: mask }\n").unwrap();
+
+    let error = apply(&project_dir, &policy, Path::new("unused-font"))
+        .expect_err("the image has another size")
+        .to_string();
+
+    // the sentence is shown untranslated, so it must quote the app's labels
+    // exactly, in both languages
+    let labels = include_str!("../../../apps/desktop/src/i18n.tsx");
+    for (key, quoted) in [
+        ("reanalyze", ["Re-analyze…", "再解析…"]),
+        ("reanalyzeAll", ["Everything (from scratch)", "すべて（最初から）"]),
+        ("reanalyzeOcr", ["OCR and detection only", "OCRのみ＋検出"]),
+    ] {
+        for label in quoted {
+            let entry = format!("\"review.{key}\": \"{label}\"");
+            assert!(labels.contains(&entry), "not a label of the app: {entry}");
+        }
+    }
+    // every clause changes what a person does next, so the whole text counts
+    assert_eq!(
+        error,
+        "page 2: the image is 50 x 50 pixels but its text was recognized at 100 x 100; \
+         in the app, choose 'Re-analyze…' ('再解析…') then 'Everything (from scratch)' ('すべて（最初から）'), or in the CLI run menreiki analyze <project> without --only or --resume; \
+         hand-added findings and findings suggested by an LLM/VLM are deleted and both must be made again; \
+         check hand-drawn regions, policy-file regions, and per-place text alignment, and set them again only if they were placed at a resolution other than that of the new images; \
+         do not use 'OCR and detection only' ('OCRのみ＋検出') or --only ocr, and do not re-analyze a single page: apply may then paint the wrong place and still report success"
+    );
+}
+
+#[test]
+fn a_policy_that_only_keeps_accepts_page_images_of_another_size() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = project_fixture(&tmp);
+    fs::write(page_image_path(&project_dir, 1), red_png(50, 50)).unwrap();
+    let policy =
+        parse_policy("rules:\n  - match: { category: email }\n    action: { type: keep }\n").unwrap();
+
+    apply(&project_dir, &policy, Path::new("unused-font")).expect("nothing is to be hidden");
+}

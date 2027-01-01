@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-use menreiki_core::{EditStyle, Finding, PageEdit};
+use menreiki_core::{EditStyle, Finding, PageEdit, PageOcr};
 use menreiki_policy::{plan_page_edits, PlanError, Policy};
-use menreiki_render::{apply_edits, load_font, EditError, FontVec};
+use menreiki_render::{apply_edits, load_font, page_image_size, EditError, FontVec};
 use serde::Serialize;
 
 use crate::detect::{load_findings, LoadFindingsError};
@@ -27,6 +27,14 @@ pub enum ApplyError {
     Plan(#[from] PlanError),
     #[error(transparent)]
     Edit(#[from] EditError),
+    /// Reports that apply refused to write because the page image size differs from the size of the image used for text recognition.
+    /// Finding and text positions therefore belong to the earlier image.
+    #[error("page {page}: the image is {} x {} pixels but its text was recognized at {} x {}; in the app, choose 'Re-analyze…' ('再解析…') then 'Everything (from scratch)' ('すべて（最初から）'), or in the CLI run menreiki analyze <project> without --only or --resume; hand-added findings and findings suggested by an LLM/VLM are deleted and both must be made again; check hand-drawn regions, policy-file regions, and per-place text alignment, and set them again only if they were placed at a resolution other than that of the new images; do not use 'OCR and detection only' ('OCRのみ＋検出') or --only ocr, and do not re-analyze a single page: apply may then paint the wrong place and still report success", .image.0, .image.1, .ocr.0, .ocr.1)]
+    StaleOcr {
+        page: usize,
+        image: (u32, u32),
+        ocr: (u32, u32),
+    },
     #[error("page image could not be read: {0}")]
     ReadPage(std::io::Error),
     #[error("output could not be written: {0}")]
@@ -44,12 +52,17 @@ struct PlanPage<'a> {
 /// to `renders/`. Every page is rendered, edited or not. `renders/` is
 /// emptied before the plan is written, so a run that stops part-way leaves
 /// fewer renders than pages, never pages from an earlier run under a new plan.
+/// Except for keep rules, it refuses, before writing anything, a region that is NaN, has no positive size, or covers no part of any page it applies to, and a finding or text match that is processed by a rule and is NaN or covers no part of its page.
+/// Unless every rule is keep, this refuses page images whose size differs from their OCR result before writing anything.
 pub fn apply(
     project_dir: &Path,
     policy: &Policy,
     font_path: &Path,
 ) -> Result<ApplySummary, ApplyError> {
     let ocr_pages = load_ocr_pages(project_dir)?;
+    if policy.has_edits() {
+        check_ocr_fits_page_images(project_dir, &ocr_pages)?;
+    }
     let findings_by_page = findings_by_page(project_dir, ocr_pages.len())?;
     let plans = plan_page_edits(policy, &ocr_pages, &findings_by_page)?;
 
@@ -85,6 +98,23 @@ pub fn apply(
         page_count: plans.len() as u16,
         edit_count: plans.iter().map(Vec::len).sum(),
     })
+}
+
+/// This returns an error for the first page whose image size differs from its recorded OCR size.
+fn check_ocr_fits_page_images(project_dir: &Path, ocr_pages: &[PageOcr]) -> Result<(), ApplyError> {
+    for (page_index, ocr) in ocr_pages.iter().enumerate() {
+        let png = fs::read(page_image_path(project_dir, page_index as u16))
+            .map_err(ApplyError::ReadPage)?;
+        let image = page_image_size(&png)?;
+        if image != (ocr.width, ocr.height) {
+            return Err(ApplyError::StaleOcr {
+                page: page_index + 1,
+                image,
+                ocr: (ocr.width, ocr.height),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn findings_by_page(
