@@ -103,7 +103,7 @@ fn measured_lines(page: &PageOcr) -> Vec<MeasuredLine> {
             let rect = line
                 .words
                 .iter()
-                .map(|word| word.rect)
+                .map(|word| page.level(word.rect))
                 .reduce(|unioned, rect| unioned.union(&rect))
                 .unwrap_or(Rect {
                     x: 0.0,

@@ -28,6 +28,7 @@ fn red_png(width: u32, height: u32) -> Vec<u8> {
 
 fn page_ocr(line_text: &str, word: &str, rect: Rect) -> PageOcr {
     PageOcr {
+        text_angle: 0.0,
         width: 100,
         height: 100,
         lines: vec![OcrLine {

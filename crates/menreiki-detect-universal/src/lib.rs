@@ -66,6 +66,7 @@ mod tests {
 
     fn page(text: &str) -> PageOcr {
         PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 100,
             lines: vec![OcrLine {

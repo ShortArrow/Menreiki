@@ -15,6 +15,7 @@ struct BlankOcr;
 impl OcrEngine for BlankOcr {
     fn recognize(&self, _png: &[u8]) -> Result<PageOcr, OcrError> {
         Ok(PageOcr {
+            text_angle: 0.0,
             width: 10,
             height: 10,
             lines: Vec::new(),

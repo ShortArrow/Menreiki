@@ -13,6 +13,7 @@ struct FakeOcrEngine;
 impl OcrEngine for FakeOcrEngine {
     fn recognize(&self, png: &[u8]) -> Result<PageOcr, OcrError> {
         Ok(PageOcr {
+            text_angle: 0.0,
             width: 1,
             height: 1,
             lines: vec![OcrLine {
@@ -91,4 +92,14 @@ fn ocr_cancel_keeps_finished_pages() {
     assert!(matches!(result, Err(OcrPagesError::Cancelled)));
     assert!(page_ocr_path(&project_dir, 0).exists());
     assert!(!page_ocr_path(&project_dir, 1).exists());
+}
+
+#[test]
+fn a_page_stored_without_an_angle_is_level() {
+    let stored = r#"{"width":10,"height":10,"lines":[]}"#;
+
+    let page: PageOcr = serde_json::from_str(stored).unwrap();
+
+    assert_eq!(page.text_angle, 0.0);
+    assert_eq!(serde_json::to_string(&page).unwrap(), stored);
 }

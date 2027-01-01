@@ -83,6 +83,7 @@ mod tests {
 
     fn page_with_line(text: &str) -> PageOcr {
         PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 1000,
             lines: vec![OcrLine {
@@ -144,6 +145,7 @@ mod tests {
             }],
         };
         let page = PageOcr {
+            text_angle: 0.0,
             width: 1000,
             height: 1000,
             lines: vec![line("納入元はガンマ電子", 10.0), line("工業とする", 40.0)],
