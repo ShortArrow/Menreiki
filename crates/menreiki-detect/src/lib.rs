@@ -516,8 +516,9 @@ fn rect_for_range(matched: Range<usize>, words: &[(Range<usize>, Rect)]) -> Opti
     union_rects(overlapping)
 }
 
-/// Returns the text of every word touched by the match, from the start of the
-/// first to the end of the last, or the matched text when no words are touched.
+/// Returns the line's text from the start of the first word touched by the
+/// match to the end of the last, widened to hold the whole match, or the
+/// matched text when no word is touched.
 fn text_of_words_in<'a>(
     matched: Range<usize>,
     words: &[(Range<usize>, Rect)],
