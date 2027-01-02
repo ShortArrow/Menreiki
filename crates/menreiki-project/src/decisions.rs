@@ -61,13 +61,13 @@ pub struct TextDecision {
     pub align: Option<TextAlign>,
 }
 
-/// A rectangle to blank, on one page or on all of them.
+/// A rectangle to blank, on one page, on all pages, or on all pages of one orientation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RegionDecision {
     pub rect: Rect,
     /// "erase" or "mask".
     pub action: String,
-    /// 0-based page the rule is limited to; `None` applies to all pages.
+    /// 0-based page the rule is limited to; `None` applies to all pages, or to those of `orientation` when it is set.
     #[serde(default)]
     pub page: Option<u16>,
     /// Optional orientation that limits a region without `page` to pages of this orientation.
@@ -78,7 +78,7 @@ pub struct RegionDecision {
     #[serde(default)]
     pub drawn_on: u16,
     /// Width and height in pixels of the image `rect` is measured on. None for
-    /// a region on all pages and when unknown.
+    /// a region that can apply to more than one page and when unknown.
     #[serde(default)]
     pub page_size: Option<(u32, u32)>,
 }
