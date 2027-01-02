@@ -29,6 +29,11 @@ pub struct Finding {
     /// Omitted from JSON for a match within one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_break: Option<LineBreakPart>,
+    /// The width and height in pixels of the image `rect` is measured on. Only
+    /// manually added candidates keep this value. It is absent from old project
+    /// candidates and is not added later. Missing values are omitted from JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_size: Option<(u32, u32)>,
 }
 
 /// The two parts of a term split across a line break.

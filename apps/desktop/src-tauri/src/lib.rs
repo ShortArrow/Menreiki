@@ -906,17 +906,21 @@ fn search_project(
 /// Text the OCR recognized inside a page rectangle, in reading order — the
 /// seed for "detect this" when the reviewer boxes a spot on the page instead
 /// of typing the string.
+/// `drawn_on` is the width and height of the image `rect` is measured on, which
+/// may differ from the OCR result.
 #[tauri::command]
 fn text_in_region(
     project: String,
     page: u16,
     rect: menreiki_core::Rect,
+    drawn_on: (u32, u32),
 ) -> Result<String, String> {
     let pages =
         menreiki_project::load_ocr_pages(Path::new(&project)).map_err(|error| error.to_string())?;
     let ocr = pages
         .get(page as usize)
         .ok_or_else(|| "ページが範囲外です".to_string())?;
+    let rect = rect.scaled(drawn_on, (ocr.width, ocr.height));
     // Letter-spaced text reaches OCR as one line per character in jittered-top
     // order, so neither the stored order nor a naive coordinate sort reads
     // correctly; cluster into rows and read each row left to right instead.
@@ -1007,10 +1011,11 @@ fn add_manual_finding(
     project: String,
     page: u16,
     rect: menreiki_core::Rect,
+    drawn_on: (u32, u32),
     category: String,
     text: String,
 ) -> Result<(), String> {
-    menreiki_project::add_manual_finding(Path::new(&project), page, rect, &category, &text)
+    menreiki_project::add_manual_finding(Path::new(&project), page, rect, drawn_on, &category, &text)
         .map_err(|error| error.to_string())
 }
 
@@ -1347,6 +1352,29 @@ mod tests {
                 "existingFileName": "spec.pdf",
             })
         );
+    }
+
+    /// A page image can be newer than the OCR result its words come from.
+    #[test]
+    fn text_in_a_box_is_looked_up_at_the_size_of_the_ocr_result() {
+        let dir = std::env::temp_dir().join(format!("menreiki-region-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("ocr")).unwrap();
+        let word = |text: &str, x: f32| {
+            json!({ "text": text, "rect": { "x": x, "y": 10.0, "width": 20.0, "height": 10.0 } })
+        };
+        let words = json!([word("SECRET", 10.0), word("OTHER", 50.0)]);
+        let ocr = json!({
+            "width": 100,
+            "height": 100,
+            "lines": [{ "text": "SECRET OTHER", "words": words }],
+        });
+        std::fs::write(dir.join("ocr").join("page-001.json"), ocr.to_string()).unwrap();
+        let on_200 = menreiki_core::Rect { x: 50.0, y: 20.0, width: 10.0, height: 20.0 };
+
+        let text = text_in_region(dir.display().to_string(), 0, on_200, (200, 200));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(text.unwrap(), "SECRET");
     }
 
     #[test]

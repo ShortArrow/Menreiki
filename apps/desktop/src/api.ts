@@ -8,6 +8,7 @@ import type {
   AuditOutcome,
   DictionaryEntry,
   Entity,
+  ImageSize,
   PackInfo,
   PageFindings,
   Policy,
@@ -108,8 +109,13 @@ export function suggestTargets(project: string) {
   return invoke<string[]>("suggest_targets", { project });
 }
 
-export function textInRegion(project: string, page: number, rect: Rect) {
-  return invoke<string>("text_in_region", { project, page, rect });
+export function textInRegion(
+  project: string,
+  page: number,
+  rect: Rect,
+  drawnOn: ImageSize,
+) {
+  return invoke<string>("text_in_region", { project, page, rect, drawnOn });
 }
 
 export function readRegion(
@@ -125,6 +131,7 @@ export function addManualFinding(
   project: string,
   page: number,
   rect: Rect,
+  drawnOn: ImageSize,
   category: string,
   text: string,
 ) {
@@ -132,6 +139,7 @@ export function addManualFinding(
     project,
     page,
     rect,
+    drawnOn,
     category,
     text,
   });

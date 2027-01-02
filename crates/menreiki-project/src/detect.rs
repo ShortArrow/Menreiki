@@ -6,6 +6,7 @@ use menreiki_detect::RegexRule;
 
 use crate::layout::{page_findings_path, page_ocr_path, FINDINGS_DIR};
 use crate::manifest::strip_ws;
+use crate::manual::measured_on_saved_image;
 use crate::ocr::{load_ocr_pages, LoadOcrError};
 
 #[derive(Debug, thiserror::Error)]
@@ -128,6 +129,8 @@ pub enum LoadFindingsError {
 }
 
 /// Reads back every per-page findings file written by [`detect_pages`].
+/// Returns candidates with recorded sizes at the same locations on the stored
+/// page image when it is readable.
 pub fn load_findings(project_dir: &Path) -> Result<Vec<PageFindings>, LoadFindingsError> {
     let mut pages = Vec::new();
     let mut page_index: u16 = 0;
@@ -138,7 +141,7 @@ pub fn load_findings(project_dir: &Path) -> Result<Vec<PageFindings>, LoadFindin
         findings.iter_mut().for_each(upgrade_legacy_unlocated);
         pages.push(PageFindings {
             page_index,
-            findings,
+            findings: measured_on_saved_image(project_dir, page_index, findings),
         });
         page_index += 1;
     }

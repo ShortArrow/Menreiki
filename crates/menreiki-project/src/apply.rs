@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::BufReader;
 use std::path::Path;
 
 use menreiki_core::{EditStyle, Finding, PageEdit, PageOcr};
@@ -28,7 +29,7 @@ pub enum ApplyError {
     #[error(transparent)]
     Edit(#[from] EditError),
     /// Reports that apply refused to write because the page image size differs from the size of the image used for text recognition.
-    /// Finding and text positions therefore belong to the earlier image.
+    /// Positions of detected findings and of text therefore belong to the earlier image.
     #[error("page {page}: the image is {} x {} pixels but its text was recognized at {} x {}; in the app, choose 'Re-analyze…' ('再解析…') then 'Everything (from scratch)' ('すべて（最初から）'), or in the CLI run menreiki analyze <project> without --only or --resume; hand-added findings and findings suggested by an LLM/VLM are deleted and both must be made again; check hand-drawn regions, policy-file regions, and per-place text alignment, and set them again only if they were placed at a resolution other than that of the new images; do not use 'OCR and detection only' ('OCRのみ＋検出') or --only ocr, and do not re-analyze a single page: apply may then paint the wrong place and still report success", .image.0, .image.1, .ocr.0, .ocr.1)]
     StaleOcr {
         page: usize,
@@ -103,9 +104,9 @@ pub fn apply(
 /// This returns an error for the first page whose image size differs from its recorded OCR size.
 fn check_ocr_fits_page_images(project_dir: &Path, ocr_pages: &[PageOcr]) -> Result<(), ApplyError> {
     for (page_index, ocr) in ocr_pages.iter().enumerate() {
-        let png = fs::read(page_image_path(project_dir, page_index as u16))
+        let png = fs::File::open(page_image_path(project_dir, page_index as u16))
             .map_err(ApplyError::ReadPage)?;
-        let image = page_image_size(&png)?;
+        let image = page_image_size(BufReader::new(png))?;
         if image != (ocr.width, ocr.height) {
             return Err(ApplyError::StaleOcr {
                 page: page_index + 1,

@@ -37,6 +37,7 @@ fn manual_findings_survive_re_detection() {
             note: Some("手動指定（ここを検出）".to_string()),
             unlocated: false,
             line_break: None,
+            page_size: None,
         },
         Finding {
             category: "phone".to_string(),
@@ -51,6 +52,7 @@ fn manual_findings_survive_re_detection() {
             note: None,
             unlocated: false,
             line_break: None,
+            page_size: None,
         },
     ];
     fs::write(
@@ -137,11 +139,12 @@ fn boxing_a_location_unknown_candidate_stores_the_box() {
         note: None,
         unlocated: true,
         line_break: None,
+        page_size: None,
     }]);
     let dir = tmp.path();
     let boxed = rect(100.0, 200.0, 240.0, 30.0);
 
-    add_manual_finding(dir, 0, boxed, "organization", NAME).unwrap();
+    add_manual_finding(dir, 0, boxed, (1000, 1000), "organization", NAME).unwrap();
 
     let pages = load_findings(dir).unwrap();
     assert_eq!(pages[0].findings.len(), 2, "{:?}", pages[0].findings);
@@ -169,11 +172,12 @@ fn boxing_a_second_occurrence_on_the_same_page_keeps_both() {
         note: None,
         unlocated: false,
         line_break: None,
+        page_size: None,
     }]);
     let dir = tmp.path();
     let second = rect(500.0, 600.0, 240.0, 30.0);
 
-    add_manual_finding(dir, 0, second, "organization", NAME).unwrap();
+    add_manual_finding(dir, 0, second, (1000, 1000), "organization", NAME).unwrap();
 
     let pages = load_findings(dir).unwrap();
     assert_eq!(pages[0].findings.len(), 2, "{:?}", pages[0].findings);
@@ -189,8 +193,8 @@ fn adding_the_same_box_twice_stores_it_once() {
     let dir = tmp.path();
     let boxed = rect(100.0, 200.0, 240.0, 30.0);
 
-    add_manual_finding(dir, 0, boxed, "organization", NAME).unwrap();
-    add_manual_finding(dir, 0, boxed, "organization", NAME).unwrap();
+    add_manual_finding(dir, 0, boxed, (1000, 1000), "organization", NAME).unwrap();
+    add_manual_finding(dir, 0, boxed, (1000, 1000), "organization", NAME).unwrap();
 
     let pages = load_findings(dir).unwrap();
     assert_eq!(pages[0].findings.len(), 1, "{:?}", pages[0].findings);

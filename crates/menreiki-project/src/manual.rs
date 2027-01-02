@@ -1,9 +1,11 @@
 use std::fs;
+use std::io::BufReader;
 use std::path::Path;
 
 use menreiki_core::{Finding, Rect};
+use menreiki_render::page_image_size;
 
-use crate::layout::page_findings_path;
+use crate::layout::{page_findings_path, page_image_path};
 
 /// Note attached to reviewer-asserted candidates.
 const MANUAL_NOTE: &str = "手動指定（ここを検出）";
@@ -22,14 +24,18 @@ pub enum ManualFindingError {
 /// drew. The coordinates are ground truth, so the finding is pinned there even
 /// when page OCR misread the text and a literal search would miss it.
 ///
-/// A box is only a duplicate when category, text, and rect all match: a
-/// second occurrence of a known text on the same page, or a box drawn to
-/// locate a whole-page (location-unknown) candidate, is a new position the
+/// `drawn_on` is the width and height of the image `rect` is measured on. Both
+/// are stored unchanged.
+///
+/// A box is a duplicate only when its category, text, rect, and image size all
+/// match: a second occurrence of a known text on the same page, or a box drawn
+/// to locate a whole-page (location-unknown) candidate, is a new position the
 /// policy must edit and is therefore stored.
 pub fn add_manual_finding(
     project_dir: &Path,
     page: u16,
     rect: Rect,
+    drawn_on: (u32, u32),
     category: &str,
     text: &str,
 ) -> Result<(), ManualFindingError> {
@@ -39,9 +45,12 @@ pub fn add_manual_finding(
     } else {
         Vec::new()
     };
-    let duplicate = findings
-        .iter()
-        .any(|known| known.category == category && known.text == text && known.rect == rect);
+    let duplicate = findings.iter().any(|known| {
+        known.category == category
+            && known.text == text
+            && known.rect == rect
+            && known.page_size == Some(drawn_on)
+    });
     if duplicate {
         return Ok(());
     }
@@ -53,10 +62,43 @@ pub fn add_manual_finding(
         note: Some(MANUAL_NOTE.to_string()),
         unlocated: false,
         line_break: None,
+        page_size: Some(drawn_on),
     });
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(ManualFindingError::Write)?;
     }
     let json = serde_json::to_string_pretty(&findings).expect("findings are always serializable");
     fs::write(&path, json).map_err(ManualFindingError::Write)
+}
+
+/// Returns findings with a recorded size at the same place on the saved page
+/// image, and findings without one unchanged. Returns all findings unchanged
+/// when the page image cannot be read.
+pub(crate) fn measured_on_saved_image(
+    project_dir: &Path,
+    page: u16,
+    findings: Vec<Finding>,
+) -> Vec<Finding> {
+    if findings.iter().all(|finding| finding.page_size.is_none()) {
+        return findings;
+    }
+    let Some(saved) = saved_image_size(project_dir, page) else {
+        return findings;
+    };
+    findings
+        .into_iter()
+        .map(|finding| match finding.page_size {
+            Some(drawn_on) => Finding {
+                rect: finding.rect.scaled(drawn_on, saved),
+                page_size: Some(saved),
+                ..finding
+            },
+            None => finding,
+        })
+        .collect()
+}
+
+fn saved_image_size(project_dir: &Path, page: u16) -> Option<(u32, u32)> {
+    let png = fs::File::open(page_image_path(project_dir, page)).ok()?;
+    page_image_size(BufReader::new(png)).ok()
 }
