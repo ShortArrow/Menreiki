@@ -284,6 +284,10 @@ export const ja = {
   "review.drawDetect": "ここを検出",
   "review.scope": "適用範囲:",
   "review.scopeAll": "全ページ",
+  "review.scopePortrait": "縦ページすべて（{count}）",
+  "review.scopeLandscape": "横ページすべて（{count}）",
+  "review.scopeSizesDiffer":
+    "画像サイズが異なるため位置が揃わないことがあります。描画後に「プレビュー」で確認してください。",
   "review.scopeThisPage": "このページ",
   "review.dragToAddRegion": "ドラッグで領域ルールを追加",
   "review.dragToDetect":
@@ -431,7 +435,7 @@ export const ja = {
   "review.auditKanaSizeNote":
     "監査する語とかなの大きさだけが違う文字が {count} か所あります。OCRの読み違いか、別の語かもしれません。クリックして目で確認してください。",
   "review.kanaSizeDifference": "p.{page} 要確認 [{term}] {text}",
-  "review.regionPreview": "領域プレビュー（全{pages}ページ・{action}）",
+  "review.regionPreview": "領域プレビュー（対象{pages}ページ・{action}）",
   "review.regionPreviewHint":
     "この領域が各ページで何を含むか確認してから適用してください。",
 
@@ -734,6 +738,10 @@ export const en: Record<MessageKey, string> = {
   "review.drawDetect": "Detect here",
   "review.scope": "Scope:",
   "review.scopeAll": "All pages",
+  "review.scopePortrait": "All portrait pages ({count})",
+  "review.scopeLandscape": "All landscape pages ({count})",
+  "review.scopeSizesDiffer":
+    "Page image sizes differ, so the position may not line up. Check with \"Preview\" after drawing.",
   "review.scopeThisPage": "This page",
   "review.dragToAddRegion": "Drag to add a region rule",
   "review.dragToDetect":
@@ -883,7 +891,7 @@ export const en: Record<MessageKey, string> = {
   "review.auditKanaSizeNote":
     "{count} place(s) differ from a searched term only in kana size. They may be misread terms or other words. Click each one and check it by eye.",
   "review.kanaSizeDifference": "p.{page} check by eye [{term}] {text}",
-  "review.regionPreview": "Region preview (all {pages} pages, {action})",
+  "review.regionPreview": "Region preview (pages covered: {pages}, {action})",
   "review.regionPreviewHint":
     "Check what this region covers on each page before applying it.",
 

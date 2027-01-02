@@ -63,6 +63,8 @@ export interface Rect {
 /// The width and height of an image in pixels.
 export type ImageSize = [number, number];
 
+export type Orientation = "portrait" | "landscape";
+
 export interface Finding {
   category: string;
   text: string;
@@ -112,6 +114,7 @@ export interface ReviewDecisions {
     rect: Rect;
     action: string;
     page: number | null;
+    orientation?: Orientation | null;
     drawn_on: number;
     page_size?: ImageSize | null;
   }[];
@@ -132,7 +135,7 @@ export interface PolicyRule {
     category?: string;
     text?: string;
     region?: Rect;
-    pages?: "all" | number[];
+    pages?: "all" | Orientation | number[];
   };
   action: RuleAction;
 }
