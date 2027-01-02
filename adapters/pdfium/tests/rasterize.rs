@@ -44,6 +44,31 @@ fn reports_page_count_and_rasterizes_each_page_at_requested_dpi() {
     assert_eq!(second.png[..8], PNG_SIGNATURE);
 }
 
+/// Specification: docs/PRD.jp.md 12.7, a page turned by its rotation entry
+/// counts as it is seen.
+#[test]
+fn a_page_with_a_rotation_entry_is_drawn_as_it_is_seen() {
+    let upright = minimal_pdf(1);
+    let turned = |degrees: u32| {
+        // The longer text moves the later objects; pdfium then finds them
+        // again by itself.
+        let text = String::from_utf8(upright.clone()).unwrap();
+        let old = "/MediaBox [0 0 612 792] ";
+        let new = format!("/MediaBox[0 0 612 792]/Rotate {degrees} ");
+        assert!(text.contains(old));
+        text.replace(old, &new).into_bytes()
+    };
+    let size = |document: &[u8]| {
+        let image = rasterizer().rasterize_page(document, 0, 72).unwrap();
+        (image.width, image.height)
+    };
+
+    assert_eq!(size(&upright), (612, 792));
+    assert_eq!(size(&turned(90)), (792, 612));
+    assert_eq!(size(&turned(180)), (612, 792));
+    assert_eq!(size(&turned(270)), (792, 612));
+}
+
 #[test]
 fn rejects_non_pdf_bytes() {
     assert!(rasterizer().page_count(b"not a pdf").is_err());

@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use menreiki_core::{EditStyle, Finding, PageEdit, PageOcr, Rect, TextAlign};
+use menreiki_core::{EditStyle, Finding, PageEdit, PageOcr, PageOrientation, Rect, TextAlign};
 use menreiki_detect::detect_page;
 use menreiki_lang_ja::literal_rule;
 use serde::Deserialize;
@@ -68,12 +68,13 @@ pub struct Match {
     /// Fixed region in page-image pixels, applied on `pages` (every page when absent).
     #[serde(default)]
     pub region: Option<Rect>,
-    /// Pages a `region` applies to: `all` or a list of 1-based page numbers.
+    /// Pages a `region` applies to: `all`, `portrait`, `landscape`, or a list of 1-based page numbers.
+    /// Orientation keywords are judged against the pages of the document to which the policy is applied.
     #[serde(default)]
     pub pages: Option<PageScope>,
 }
 
-/// Pages a region rule applies to: a list of 1-based page numbers, or the keyword `all`.
+/// Pages a region rule applies to: a list of 1-based page numbers, or the keyword `all`, `portrait`, or `landscape`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum PageScope {
@@ -118,8 +119,11 @@ pub fn parse_policy(yaml: &str) -> Result<Policy, PolicyError> {
 /// Why [`plan_page_edits`] could not expand a policy.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanError {
-    #[error("unknown page scope keyword: {0} (expected \"all\" or a page list)")]
+    #[error("unknown page scope keyword: {0} (expected \"all\", \"portrait\", \"landscape\", or a page list)")]
     UnknownPageScope(String),
+    /// The size of a page is unknown while a rule applies to the pages of one orientation.
+    #[error("{rule}: the size of page {page} is unknown, so whether it is portrait or landscape cannot be decided")]
+    UnknownOrientation { rule: String, page: usize },
     /// A rule that processes an area encounters a NaN position or size and is refused, since skipping it leaves the area unhidden.
     #[error("{rule}: position or size is not a number (x {}, y {}, width {}, height {})", .rect.x, .rect.y, .rect.width, .rect.height)]
     NotANumber { rule: String, rect: Rect },
@@ -141,6 +145,7 @@ pub enum PlanError {
 /// Returns an error if a region rule other than keep has an unknown page scope keyword, or if a rule other than keep has or matches an area with a NaN position or size, even if its page scope matches no pages.
 /// Also returns an error when a non-keep rule's region has zero or negative width or height.
 /// Also returns an error when the region of a non-keep region rule covers no part of any page it applies to, including when none of its listed pages exists, or when a finding to be processed covers no part of its page.
+/// Also returns an error when an orientation rule encounters a page with zero width or height; when the document has no page of that orientation, the rule produces no edit and no error.
 pub fn plan_page_edits(
     policy: &Policy,
     ocr_pages: &[PageOcr],
@@ -231,10 +236,24 @@ pub fn plan_page_edits(
                     rect: *region,
                 });
             }
-            let scope = rule.r#match.pages.clone();
+            let scope = reach_of(&rule.r#match.pages)?;
             let mut reaches_a_page = false;
+            let mut applies_to_a_page = false;
             for (page_index, page) in ocr_pages.iter().enumerate() {
-                if scope_contains(&scope, page_index as u16 + 1)? {
+                let applies = match &scope {
+                    Reach::All => true,
+                    Reach::Listed(pages) => pages.contains(&(page_index as u16 + 1)),
+                    Reach::Oriented(wanted) => {
+                        let orientation = PageOrientation::of(page.width, page.height)
+                            .ok_or_else(|| PlanError::UnknownOrientation {
+                                rule: rule_label(rule_index, rule),
+                                page: page_index + 1,
+                            })?;
+                        orientation == *wanted
+                    }
+                };
+                if applies {
+                    applies_to_a_page = true;
                     reaches_a_page |= covers_part_of(&bounded, page);
                     plans[page_index].push(PageEdit {
                         rect: bounded,
@@ -242,7 +261,8 @@ pub fn plan_page_edits(
                     });
                 }
             }
-            if !reaches_a_page {
+            let nothing_to_hide = matches!(scope, Reach::Oriented(_)) && !applies_to_a_page;
+            if !reaches_a_page && !nothing_to_hide {
                 return Err(PlanError::OffEveryPage {
                     rule: rule_label(rule_index, rule),
                     rect: *region,
@@ -397,13 +417,23 @@ fn edit_style(action: &Action) -> Option<EditStyle> {
     }
 }
 
-fn scope_contains(scope: &Option<PageScope>, page_number: u16) -> Result<bool, PlanError> {
-    match scope {
-        None => Ok(true),
-        Some(PageScope::Pages(pages)) => Ok(pages.contains(&page_number)),
-        Some(PageScope::Keyword(keyword)) if keyword == "all" => Ok(true),
-        Some(PageScope::Keyword(keyword)) => Err(PlanError::UnknownPageScope(keyword.clone())),
-    }
+enum Reach<'a> {
+    All,
+    Listed(&'a [u16]),
+    Oriented(PageOrientation),
+}
+
+fn reach_of(scope: &Option<PageScope>) -> Result<Reach<'_>, PlanError> {
+    Ok(match scope {
+        None => Reach::All,
+        Some(PageScope::Pages(pages)) => Reach::Listed(pages),
+        Some(PageScope::Keyword(keyword)) => match keyword.as_str() {
+            "all" => Reach::All,
+            "portrait" => Reach::Oriented(PageOrientation::Portrait),
+            "landscape" => Reach::Oriented(PageOrientation::Landscape),
+            _ => return Err(PlanError::UnknownPageScope(keyword.clone())),
+        },
+    })
 }
 
 #[cfg(test)]
@@ -818,6 +848,92 @@ rules:
         let result = plan_page_edits(&policy, &[page_with_text("one")], &[vec![]]);
 
         assert!(matches!(result, Err(PlanError::UnknownPageScope(_))));
+    }
+
+    // Specification: docs/PRD.jp.md 12.7, the sentences on portrait and
+    // landscape pages.
+    fn page_of(width: u32, height: u32) -> PageOcr {
+        PageOcr {
+            width,
+            height,
+            ..page_with_text("body")
+        }
+    }
+
+    fn region_on(scope: &str) -> Policy {
+        parse_policy(&format!(
+            "rules:\n  - match: {{ region: {{ x: 10, y: 150, width: 50, height: 20 }}, pages: {scope} }}\n    action: {{ type: remove }}\n"
+        ))
+        .unwrap()
+    }
+
+    fn edited_pages(scope: &str, pages: &[PageOcr]) -> Vec<usize> {
+        let plans = plan_page_edits(&region_on(scope), pages, &vec![vec![]; pages.len()]).unwrap();
+        (1..=pages.len())
+            .filter(|page| !plans[page - 1].is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn a_region_reaches_only_the_pages_of_its_orientation_with_a_square_as_portrait() {
+        let pages = [page_of(200, 300), page_of(300, 200), page_of(200, 200)];
+
+        assert_eq!(edited_pages("portrait", &pages), [1, 3]);
+        assert_eq!(edited_pages("landscape", &pages), [2]);
+        assert_eq!(edited_pages("all", &pages), [1, 2, 3]);
+    }
+
+    #[test]
+    fn the_orientation_is_judged_on_the_document_the_policy_is_applied_to() {
+        let first = [page_of(200, 300), page_of(300, 200)];
+        let second = [page_of(300, 200), page_of(200, 300), page_of(300, 200)];
+
+        assert_eq!(edited_pages("landscape", &first), [2]);
+        assert_eq!(edited_pages("landscape", &second), [1, 3]);
+    }
+
+    #[test]
+    fn a_text_tilt_does_not_change_the_orientation() {
+        let tilted = PageOcr {
+            text_angle: 90.0,
+            ..page_of(200, 300)
+        };
+
+        assert_eq!(edited_pages("portrait", &[tilted]), [1]);
+    }
+
+    #[test]
+    fn an_orientation_no_page_has_is_no_edit_and_no_error() {
+        assert_eq!(
+            edited_pages("landscape", &[page_of(200, 300)]),
+            Vec::<usize>::new()
+        );
+    }
+
+    #[test]
+    fn a_region_off_every_page_of_its_orientation_is_an_error() {
+        // y 150 lies on the portrait page and below the landscape one.
+        let pages = [page_of(200, 300), page_of(300, 100)];
+
+        let result = plan_page_edits(&region_on("landscape"), &pages, &[vec![], vec![]]);
+
+        assert!(matches!(result, Err(PlanError::OffEveryPage { .. })));
+    }
+
+    #[test]
+    fn a_page_of_unknown_size_stops_an_orientation_rule_and_names_the_page() {
+        for unknown in [page_of(0, 300), page_of(300, 0), page_of(0, 0)] {
+            let pages = [page_of(200, 300), unknown];
+            for scope in ["portrait", "landscape"] {
+                let error = plan_page_edits(&region_on(scope), &pages, &[vec![], vec![]])
+                    .unwrap_err()
+                    .to_string();
+
+                assert!(error.contains("page 2"), "{error}");
+                assert!(error.contains("rule 1"), "{error}");
+            }
+            assert!(plan_page_edits(&region_on("all"), &pages, &[vec![], vec![]]).is_ok());
+        }
     }
 
     fn pinned(text: &str, rect: Rect) -> Finding {

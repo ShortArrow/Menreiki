@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use menreiki_core::{Rect, TextAlign};
+use menreiki_core::{PageOrientation, Rect, TextAlign};
 use serde::{Deserialize, Serialize};
 
 use crate::layout::{decisions_path, DECISIONS_DIR};
@@ -70,6 +70,10 @@ pub struct RegionDecision {
     /// 0-based page the rule is limited to; `None` applies to all pages.
     #[serde(default)]
     pub page: Option<u16>,
+    /// Optional orientation that limits a region without `page` to pages of this orientation.
+    /// An older version ignores this field and applies the region to all pages.
+    #[serde(default)]
+    pub orientation: Option<PageOrientation>,
     /// 0-based page the rectangle was drawn on, for thumbnails.
     #[serde(default)]
     pub drawn_on: u16,

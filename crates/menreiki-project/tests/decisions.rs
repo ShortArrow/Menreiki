@@ -40,6 +40,7 @@ fn sample_decisions() -> ReviewDecisions {
             },
             action: "erase".to_string(),
             page: Some(0),
+            orientation: None,
             drawn_on: 0,
             page_size: Some((2550, 3300)),
         }],
@@ -98,6 +99,31 @@ fn decisions_without_an_image_size_load_without_one() {
     let loaded = load_decisions(&project_dir).unwrap();
 
     assert_eq!(loaded.regions[0].page_size, None);
+}
+
+/// Specification: docs/PRD.jp.md 12.7. `page` stays null, which an older
+/// version reads as all pages.
+#[test]
+fn a_region_keeps_its_orientation_and_an_older_file_has_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = fresh_project(&tmp);
+    let mut decisions = sample_decisions();
+    decisions.regions[0].page = None;
+    decisions.regions[0].orientation = Some(menreiki_core::PageOrientation::Landscape);
+    save_decisions(&project_dir, &decisions).unwrap();
+    let path = project_dir.join("decisions").join("decisions.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+
+    assert_eq!(load_decisions(&project_dir).unwrap(), decisions);
+    assert_eq!(saved["regions"][0]["orientation"], "landscape");
+    assert!(saved["regions"][0]["page"].is_null());
+
+    let region = saved["regions"][0].as_object_mut().unwrap();
+    region.remove("orientation");
+    std::fs::write(&path, saved.to_string()).unwrap();
+
+    assert_eq!(load_decisions(&project_dir).unwrap().regions[0].orientation, None);
 }
 
 #[test]

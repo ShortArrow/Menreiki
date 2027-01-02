@@ -36,8 +36,11 @@ pub enum ApplyError {
         image: (u32, u32),
         ocr: (u32, u32),
     },
-    #[error("page image could not be read: {0}")]
-    ReadPage(std::io::Error),
+    #[error("the image of page {page} could not be read: {source}")]
+    ReadPage {
+        page: usize,
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     #[error("output could not be written: {0}")]
     Write(std::io::Error),
 }
@@ -88,9 +91,12 @@ pub fn apply(
     fs::create_dir_all(&renders_dir).map_err(ApplyError::Write)?;
     for (page_index, edits) in plans.iter().enumerate() {
         let page_index = page_index as u16;
-        let png =
-            fs::read(page_image_path(project_dir, page_index)).map_err(ApplyError::ReadPage)?;
-        let rendered = apply_edits(&png, edits, font.as_ref())?;
+        let png = fs::read(page_image_path(project_dir, page_index))
+            .map_err(|error| unreadable_page(page_index, error))?;
+        let rendered = apply_edits(&png, edits, font.as_ref()).map_err(|error| match error {
+            EditError::Decode(_) => unreadable_page(page_index, error),
+            other => other.into(),
+        })?;
         fs::write(page_render_path(project_dir, page_index), rendered)
             .map_err(ApplyError::Write)?;
     }
@@ -101,12 +107,23 @@ pub fn apply(
     })
 }
 
+fn unreadable_page(
+    page_index: u16,
+    error: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+) -> ApplyError {
+    ApplyError::ReadPage {
+        page: usize::from(page_index) + 1,
+        source: error.into(),
+    }
+}
+
 /// This returns an error for the first page whose image size differs from its recorded OCR size.
 fn check_ocr_fits_page_images(project_dir: &Path, ocr_pages: &[PageOcr]) -> Result<(), ApplyError> {
     for (page_index, ocr) in ocr_pages.iter().enumerate() {
         let png = fs::File::open(page_image_path(project_dir, page_index as u16))
-            .map_err(ApplyError::ReadPage)?;
-        let image = page_image_size(BufReader::new(png))?;
+            .map_err(|error| unreadable_page(page_index as u16, error))?;
+        let image = page_image_size(BufReader::new(png))
+            .map_err(|error| unreadable_page(page_index as u16, error))?;
         if image != (ocr.width, ocr.height) {
             return Err(ApplyError::StaleOcr {
                 page: page_index + 1,
