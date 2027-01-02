@@ -153,7 +153,10 @@ export default function HelpEn() {
               Drag around it with "Rectangle: <b>Erase</b> or <b>Mask</b>".
               That works on <b>coordinates</b> rather than text, so it covers
               artwork OCR cannot read. For a header that sits in the same place
-              on every page, choose "All pages" to do them all at once.
+              on every page, choose "All pages" to do them all at once. When a
+              document has both portrait and landscape pages, you can also
+              choose all pages of the orientation you are drawing on. An older
+              version of the app treats that choice as "All pages".
             </td>
           </tr>
           <tr>
@@ -652,7 +655,11 @@ export default function HelpEn() {
               <th>Erase / Mask</th>
               <td>
                 Drag to create a coordinate-based region rule (independent of
-                text). Its scope is "All pages" or "This page".
+                text). Its scope is "All pages", all pages with the orientation
+                of the page shown ("All portrait pages" or "All landscape
+                pages"), or "This page". The orientation choice appears only
+                when the document has both portrait and landscape pages. An
+                older version of the app treats it as "All pages".
               </td>
             </tr>
             <tr>

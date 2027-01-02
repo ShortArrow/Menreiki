@@ -64,7 +64,16 @@ import {
 import Modal from "./Modal";
 import PageViewer, { DrawMode } from "./PageViewer";
 import { fitRect } from "./geometry";
-import { regionPolicyRule, type RegionRule } from "./regionRule";
+import {
+  choosableOrientation,
+  loadedScope,
+  pagesOf,
+  reachesPage,
+  regionPolicyRule,
+  savedScope,
+  sizesDiffer,
+  type RegionRule,
+} from "./regionRule";
 import RegionThumb from "./RegionThumb";
 import SettingsView from "./SettingsView";
 import type {
@@ -77,6 +86,7 @@ import type {
   Entity,
   Finding,
   ImageSize,
+  Orientation,
   OcrLanguageStatus,
   PageFindings,
   Policy,
@@ -1059,7 +1069,7 @@ function buildDecisionsPayload(
     regions: regionRules.map((rule) => ({
       rect: rule.rect,
       action: rule.action,
-      page: rule.scope === "all" ? null : rule.scope,
+      ...savedScope(rule.scope),
       drawn_on: rule.drawnOn,
       page_size: rule.pageSize,
     })),
@@ -1111,7 +1121,9 @@ export default function ReviewView(props: {
   const [alignOverrides, setAlignOverrides] = useState<AlignOverride[]>([]);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [drawMode, setDrawMode] = useState<DrawMode>("none");
-  const [drawScope, setDrawScope] = useState<"all" | "page">("all");
+  const [drawScope, setDrawScope] = useState<
+    "all" | "orientation" | "page"
+  >("all");
   const [searchInput, setSearchInput] = useState("");
   const [searchHits, setSearchHits] = useState<PageFindings[] | null>(null);
   const [targetSuggestions, setTargetSuggestions] = useState<string[] | null>(
@@ -1313,7 +1325,7 @@ export default function ReviewView(props: {
           saved.regions.map((region) => ({
             rect: region.rect,
             action: region.action as "erase" | "mask",
-            scope: region.page === null ? "all" : region.page,
+            scope: loadedScope(region),
             drawnOn: region.drawn_on,
             pageSize: region.page_size ?? null,
           })),
@@ -2741,7 +2753,24 @@ export default function ReviewView(props: {
 
   const visibleRegions = regionRules
     .map((rule, index) => ({ ...rule, index }))
-    .filter((rule) => rule.scope === "all" || rule.scope === page);
+    .filter((rule) => reachesPage(rule.scope, page, pageSizes));
+  const previewed =
+    previewRegion === null ? undefined : regionRules[previewRegion];
+  const previewPages = previewed
+    ? Array.from({ length: project.pageCount }, (_, index) => index).filter(
+        (index) => reachesPage(previewed.scope, index, pageSizes),
+      )
+    : [];
+  const orientationHere = choosableOrientation(page, pageSizes);
+  const shownDrawScope =
+    drawScope === "orientation" && !orientationHere ? "all" : drawScope;
+  const orientationLabel = (orientation: Orientation) =>
+    t(
+      orientation === "portrait"
+        ? "review.scopePortrait"
+        : "review.scopeLandscape",
+      { count: pagesOf(orientation, pageSizes).length },
+    );
 
   const uniqueFindings = useMemo(() => {
     const unique = new Map<string, string>();
@@ -3258,7 +3287,7 @@ export default function ReviewView(props: {
                         ...regionRules
                           .filter(
                             (rule) =>
-                              rule.scope === "all" || rule.scope === index,
+                              reachesPage(rule.scope, index, pageSizes),
                           )
                           .map((rule) => ({
                             rect: rule.rect,
@@ -3321,18 +3350,32 @@ export default function ReviewView(props: {
                 {(drawMode === "erase" || drawMode === "mask") && (
                   <>
                     <span>{t("review.scope")}</span>
-                    {(["all", "page"] as const).map((scope) => (
+                    {(orientationHere
+                      ? (["all", "orientation", "page"] as const)
+                      : (["all", "page"] as const)
+                    ).map((scope) => (
                       <button
                         key={scope}
-                        className={drawScope === scope ? "mode current" : "mode"}
-                        aria-pressed={drawScope === scope}
+                        className={
+                          shownDrawScope === scope ? "mode current" : "mode"
+                        }
+                        aria-pressed={shownDrawScope === scope}
                         onClick={() => setDrawScope(scope)}
                       >
                         {scope === "all"
                           ? t("review.scopeAll")
-                          : t("review.scopeThisPage")}
+                          : scope === "orientation" && orientationHere
+                            ? orientationLabel(orientationHere)
+                            : t("review.scopeThisPage")}
                       </button>
                     ))}
+                    {shownDrawScope === "orientation" &&
+                      orientationHere &&
+                      sizesDiffer(orientationHere, pageSizes) && (
+                        <span className="hint" role="status">
+                          {t("review.scopeSizesDiffer")}
+                        </span>
+                      )}
                     <span className="hint">{t("review.dragToAddRegion")}</span>
                   </>
                 )}
@@ -3394,9 +3437,14 @@ export default function ReviewView(props: {
                     {
                       rect,
                       action: drawMode === "mask" ? "mask" : "erase",
-                      scope: drawScope === "all" ? "all" : page,
+                      scope:
+                        shownDrawScope === "page"
+                          ? page
+                          : shownDrawScope === "orientation" && orientationHere
+                            ? orientationHere
+                            : "all",
                       drawnOn: page,
-                      pageSize: drawScope === "all" ? null : drawnOn,
+                      pageSize: shownDrawScope === "page" ? drawnOn : null,
                     },
                   ]);
                 }}
@@ -4064,7 +4112,9 @@ export default function ReviewView(props: {
                       title={t("review.jumpToRegion")}
                       onClick={() =>
                         jumpToRect(
-                          rule.scope === "all" ? rule.drawnOn : rule.scope,
+                          typeof rule.scope === "number"
+                            ? rule.scope
+                            : rule.drawnOn,
                           rule.rect,
                           rule.pageSize,
                         )
@@ -4074,12 +4124,14 @@ export default function ReviewView(props: {
                       <span className="finding-text">
                         {rule.scope === "all"
                           ? t("review.scopeAll")
-                          : t("review.regionPageOnly", {
-                              page: rule.scope + 1,
-                            })}
+                          : typeof rule.scope === "number"
+                            ? t("review.regionPageOnly", {
+                                page: rule.scope + 1,
+                              })
+                            : orientationLabel(rule.scope)}
                       </span>
                     </button>
-                    {rule.scope === "all" && (
+                    {typeof rule.scope !== "number" && (
                       <button onClick={() => setPreviewRegion(index)}>
                         {t("review.preview")}
                       </button>
@@ -4090,7 +4142,9 @@ export default function ReviewView(props: {
                   </div>
                   <RegionThumb
                     projectDir={project.projectDir}
-                    pageIndex={rule.scope === "all" ? rule.drawnOn : rule.scope}
+                    pageIndex={
+                      typeof rule.scope === "number" ? rule.scope : rule.drawnOn
+                    }
                     rect={rule.rect}
                     measuredOn={rule.pageSize}
                     maxWidth={320}
@@ -4796,7 +4850,7 @@ export default function ReviewView(props: {
           <div className="modal-header">
             <h2 id={previewTitleId}>
               {t("review.regionPreview", {
-                pages: project.pageCount,
+                pages: previewPages.length,
                 action: actionLabel(
                   t,
                   regionRules[previewRegion].action,
@@ -4811,7 +4865,7 @@ export default function ReviewView(props: {
             {t("review.regionPreviewHint")}
           </p>
           <div className="modal-body">
-            {Array.from({ length: project.pageCount }, (_, index) => (
+            {previewPages.map((index) => (
               <div key={index} className="preview-row">
                 <span className="page-tag">p.{index + 1}</span>
                 <RegionThumb

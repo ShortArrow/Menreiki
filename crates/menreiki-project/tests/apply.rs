@@ -252,3 +252,36 @@ fn a_policy_that_only_keeps_accepts_page_images_of_another_size() {
 
     apply(&project_dir, &policy, Path::new("unused-font")).expect("nothing is to be hidden");
 }
+
+/// Specification: docs/PRD.jp.md 12.7. A page whose image cannot be read is
+/// named, so the person knows which page to analyse again.
+#[test]
+fn an_unreadable_page_image_stops_apply_and_names_the_page() {
+    let policy = parse_policy(
+        "rules:\n  - match: { region: { x: 0, y: 80, width: 100, height: 20 }, pages: portrait }\n    action: { type: remove }\n",
+    )
+    .unwrap();
+    for broken in ["not an image", "cut off", "missing"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let project_dir = project_fixture(&tmp);
+        let image = page_image_path(&project_dir, 1);
+        if broken == "missing" {
+            fs::remove_file(&image).unwrap();
+        } else if broken == "cut off" {
+            // The header with the size is whole, the picture after it is not.
+            let png = fs::read(&image).unwrap();
+            fs::write(&image, &png[..50]).unwrap();
+        } else {
+            fs::write(&image, b"no image").unwrap();
+        }
+
+        let error = apply(&project_dir, &policy, Path::new("unused-font"))
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("page 2"), "{broken}: {error}");
+        if broken != "cut off" {
+            assert!(!page_render_path(&project_dir, 0).exists());
+        }
+    }
+}

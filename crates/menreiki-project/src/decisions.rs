@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use menreiki_core::{Rect, TextAlign};
+use menreiki_core::{PageOrientation, Rect, TextAlign};
 use serde::{Deserialize, Serialize};
 
 use crate::layout::{decisions_path, DECISIONS_DIR};
@@ -61,20 +61,24 @@ pub struct TextDecision {
     pub align: Option<TextAlign>,
 }
 
-/// A rectangle to blank, on one page or on all of them.
+/// A rectangle to blank, on one page, on all pages, or on all pages of one orientation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RegionDecision {
     pub rect: Rect,
     /// "erase" or "mask".
     pub action: String,
-    /// 0-based page the rule is limited to; `None` applies to all pages.
+    /// 0-based page the rule is limited to; `None` applies to all pages, or to those of `orientation` when it is set.
     #[serde(default)]
     pub page: Option<u16>,
+    /// Optional orientation that limits a region without `page` to pages of this orientation.
+    /// An older version ignores this field and applies the region to all pages.
+    #[serde(default)]
+    pub orientation: Option<PageOrientation>,
     /// 0-based page the rectangle was drawn on, for thumbnails.
     #[serde(default)]
     pub drawn_on: u16,
     /// Width and height in pixels of the image `rect` is measured on. None for
-    /// a region on all pages and when unknown.
+    /// a region that can apply to more than one page and when unknown.
     #[serde(default)]
     pub page_size: Option<(u32, u32)>,
 }
