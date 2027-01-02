@@ -70,7 +70,12 @@ export default function PageViewer(props: {
 }) {
   const { t } = useI18n();
   const [url, setUrl] = useState<string | null>(null);
-  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const [size, setSize] = useState<{
+    w: number;
+    h: number;
+    of: string;
+  } | null>(null);
+  const wantedImage = `${props.pageIndex}|${props.rendered}|${props.version}`;
   const [zoom, setZoom] = useState(1);
   const [drag, setDrag] = useState<{ start: Point; current: Point } | null>(
     null,
@@ -193,6 +198,7 @@ export default function PageViewer(props: {
   useEffect(() => {
     let cancelled = false;
     setUrl(null);
+    setSize(null);
     pageImageUrl(props.projectDir, props.pageIndex, props.rendered)
       .then((base) => {
         if (!cancelled) setUrl(`${base}?v=${props.version}`);
@@ -220,7 +226,13 @@ export default function PageViewer(props: {
   useEffect(() => {
     const wrap = wrapRef.current;
     const image = imageRef.current;
-    if (!wrap || !image || !size || !focusRect) return;
+    if (!focusRect) {
+      // The jump was cleared; the next one is numbered from one again.
+      handledFocusNonce.current = 0;
+      return;
+    }
+    // Wait for the wanted image; replacing the old image can lose the scroll.
+    if (!wrap || !image || size?.of !== wantedImage) return;
     if (handledFocusNonce.current === props.focusNonce) return;
     handledFocusNonce.current = props.focusNonce;
     const scale = image.clientWidth / size.w;
@@ -301,6 +313,7 @@ export default function PageViewer(props: {
               setSize({
                 w: event.currentTarget.naturalWidth,
                 h: event.currentTarget.naturalHeight,
+                of: wantedImage,
               })
             }
           />

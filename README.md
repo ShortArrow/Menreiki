@@ -27,7 +27,7 @@ Menreiki detects identifying information in PDFs and images — names, organizat
 
 ## Documentation
 
-The full documentation is currently in Japanese — see **[README.jp.md](docs/README.jp.md)** for setup, CLI usage, and testing, and [docs/PRD.jp.md](docs/PRD.jp.md) for the product requirements. The command-line tool `menreiki` runs the same pipeline; `menreiki --help` lists its commands and flags. In `apps/desktop`, `npm test` runs the unit tests of the screen code; they open no browser and no app.
+The full documentation is currently in Japanese — see **[README.jp.md](docs/README.jp.md)** for setup, CLI usage, and testing, and [docs/PRD.jp.md](docs/PRD.jp.md) for the product requirements. The command-line tool `menreiki` runs the same pipeline; `menreiki --help` lists its commands and flags. In `apps/desktop`, `npm test` runs the unit tests of the screen code; they open no browser and no app. `npm run test:screen` runs the screen tests in Chrome, which must be installed.
 
 An English version of the documentation is planned but not yet written. Until then, the Japanese README is the authoritative reference.
 

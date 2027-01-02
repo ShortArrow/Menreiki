@@ -45,6 +45,10 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      # In the Chrome that the runner image already has, without a window.
+      - name: Screen tests
+        run: npm run test:screen
+
   check:
     name: cargo check (Windows)
     runs-on: windows-latest
