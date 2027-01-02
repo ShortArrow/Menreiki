@@ -21,6 +21,7 @@ mod manifest;
 mod manual;
 mod markdown;
 mod ocr;
+mod page_size;
 mod search;
 
 pub use analyze::{analyze, AnalyzeError};
@@ -55,6 +56,7 @@ pub use manifest::{
     ProjectManifest, ProjectSettings, SettingsError, SCHEMA_VERSION,
 };
 pub use manual::{add_manual_finding, ManualFindingError};
+pub use page_size::page_image_sizes;
 pub use markdown::{export_markdown, render_markdown, MarkdownError};
 pub use ocr::{load_ocr_pages, ocr_pages, LoadOcrError, OcrPagesError};
 pub use search::search_text;

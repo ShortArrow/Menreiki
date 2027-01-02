@@ -34,6 +34,7 @@ import {
   listFindings,
   llmDetect,
   loadReviewDecisions,
+  pageImageSizes,
   pageImageUrl,
   removeDictionaryEntry,
   revealProject,
@@ -62,6 +63,7 @@ import {
 } from "./i18n";
 import Modal from "./Modal";
 import PageViewer, { DrawMode } from "./PageViewer";
+import { fitRect } from "./geometry";
 import RegionThumb from "./RegionThumb";
 import SettingsView from "./SettingsView";
 import type {
@@ -117,6 +119,9 @@ interface RegionRule {
   scope: "all" | number;
   /** 0-based page the rectangle was drawn on, for thumbnails. */
   drawnOn: number;
+  /// Size of the image `rect` is measured on. Null for a region on all pages
+  /// and when unknown. The region then keeps its pixel position.
+  pageSize: ImageSize | null;
 }
 
 const findingKey = (finding: Finding) =>
@@ -212,7 +217,12 @@ function PageThumb(props: {
   version: number;
   /// Approximate rect positions painted over the thumbnail (findings and
   /// region rules), for an at-a-glance map of where candidates sit.
-  marks?: { rect: Rect; kind: "finding" | "region" }[];
+  marks?: {
+    rect: Rect;
+    /// Size of the image `rect` is measured on, when it can differ.
+    measuredOn?: ImageSize | null;
+    kind: "finding" | "region";
+  }[];
 }) {
   const [url, setUrl] = useState<string | null>(null);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(
@@ -252,11 +262,15 @@ function PageThumb(props: {
       />
       {natural &&
         props.marks?.map((mark, index) => {
+          const rect = fitRect(mark.rect, mark.measuredOn, [
+            natural.w,
+            natural.h,
+          ]);
           // Whole-page rects (location-unknown candidates) would tint the
           // entire thumbnail; skip them.
           if (
-            mark.rect.width >= natural.w * 0.85 &&
-            mark.rect.height >= natural.h * 0.85
+            rect.width >= natural.w * 0.85 &&
+            rect.height >= natural.h * 0.85
           )
             return null;
           return (
@@ -264,10 +278,10 @@ function PageThumb(props: {
               key={index}
               className={`thumb-mark ${mark.kind}`}
               style={{
-                left: `${(mark.rect.x / natural.w) * 100}%`,
-                top: `${(mark.rect.y / natural.h) * 100}%`,
-                width: `${(mark.rect.width / natural.w) * 100}%`,
-                height: `${(mark.rect.height / natural.h) * 100}%`,
+                left: `${(rect.x / natural.w) * 100}%`,
+                top: `${(rect.y / natural.h) * 100}%`,
+                width: `${(rect.width / natural.w) * 100}%`,
+                height: `${(rect.height / natural.h) * 100}%`,
               }}
             />
           );
@@ -1058,6 +1072,7 @@ function buildDecisionsPayload(
       action: rule.action,
       page: rule.scope === "all" ? null : rule.scope,
       drawn_on: rule.drawnOn,
+      page_size: rule.pageSize,
     })),
     align_overrides: alignOverrides,
   };
@@ -1102,6 +1117,8 @@ export default function ReviewView(props: {
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
   const [textRules, setTextRules] = useState<TextRule[]>([]);
   const [regionRules, setRegionRules] = useState<RegionRule[]>([]);
+  /** Sizes of the saved page images. */
+  const [pageSizes, setPageSizes] = useState<(ImageSize | null)[]>([]);
   const [alignOverrides, setAlignOverrides] = useState<AlignOverride[]>([]);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [drawMode, setDrawMode] = useState<DrawMode>("none");
@@ -1145,7 +1162,11 @@ export default function ReviewView(props: {
   // so the features stay usable as before.
   const [llmConfigured, setLlmConfigured] = useState(true);
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
-  const [focus, setFocus] = useState<{ rect: Rect; nonce: number } | null>(
+  const [focus, setFocus] = useState<{
+    rect: Rect;
+    measuredOn?: ImageSize | null;
+    nonce: number;
+  } | null>(
     null,
   );
   const [previewRegion, setPreviewRegion] = useState<number | null>(null);
@@ -1278,6 +1299,7 @@ export default function ReviewView(props: {
 
   useEffect(() => {
     let cancelled = false;
+    void refreshPageSizes();
     loadReviewDecisions(project.projectDir)
       .then((saved) => {
         if (cancelled) return;
@@ -1304,6 +1326,7 @@ export default function ReviewView(props: {
             action: region.action as "erase" | "mask",
             scope: region.page === null ? "all" : region.page,
             drawnOn: region.drawn_on,
+            pageSize: region.page_size ?? null,
           })),
         );
         dropRegionUndo();
@@ -1741,7 +1764,7 @@ export default function ReviewView(props: {
         300,
         "ja",
         pages,
-      );
+      ).finally(refreshPageSizes);
       if (outcome.ocr) {
         setOcrFallback(outcome.ocr.fellBack ? outcome.ocr : null);
       }
@@ -1965,10 +1988,10 @@ export default function ReviewView(props: {
   // Counted after de-duplication: a text claimed by an entity with an alias
   // is not empty in the output. Alignment exceptions are not counted; they
   // only repeat their owning rule's value.
-  const { policy, emptyReplaceCount } = useMemo((): {
+  function buildPolicy(sizes: (ImageSize | null)[]): {
     policy: Policy;
     emptyReplaceCount: number;
-  } => {
+  } {
     const rules: PolicyRule[] = [];
     const seenTexts = new Set<string>();
     let emptyReplaceCount = 0;
@@ -2048,7 +2071,10 @@ export default function ReviewView(props: {
     for (const region of regionRules) {
       rules.push({
         match: {
-          region: region.rect,
+          region:
+            region.scope === "all"
+              ? region.rect
+              : fitRect(region.rect, region.pageSize, sizes[region.scope]),
           pages: region.scope === "all" ? "all" : [region.scope + 1],
         },
         action:
@@ -2056,7 +2082,18 @@ export default function ReviewView(props: {
       });
     }
     return { policy: { rules }, emptyReplaceCount };
-  }, [entities, decidedEntries, textRules, regionRules, alignOverrides]);
+  }
+  const { policy, emptyReplaceCount } = useMemo(
+    () => buildPolicy(pageSizes),
+    [
+      entities,
+      decidedEntries,
+      textRules,
+      regionRules,
+      alignOverrides,
+      pageSizes,
+    ],
+  );
 
   /// The apply plan depends on the policy and on the findings (category and
   /// text rules also paint the findings' rects), so both form the key. A
@@ -2154,16 +2191,23 @@ export default function ReviewView(props: {
     window.addEventListener("pointerup", onUp);
   }
 
+  async function refreshPageSizes() {
+    const sizes = await pageImageSizes(project.projectDir);
+    setPageSizes(sizes);
+    return sizes;
+  }
+
   function runApply() {
-    // Capture the key before awaiting: inputs edited mid-apply must still
-    // read as unapplied afterwards.
-    const key = inputKey;
     void run(t("review.applying"), async () => {
       // A failed apply may leave old and new renders mixed, so the renders
       // match no inputs until this one succeeds.
       setAppliedKey(null);
-      const summary = await applyPolicy(project.projectDir, policy);
-      setAppliedKey(key);
+      // The page images can have been made again outside the app.
+      const current = buildPolicy(await refreshPageSizes()).policy;
+      const summary = await applyPolicy(project.projectDir, current);
+      // The inputs as they were when apply started: inputs edited since must
+      // still read as unapplied.
+      setAppliedKey(JSON.stringify([current, findings]));
       setExportPath(null);
       setMarkdownPath(null);
       setImagesPath(null);
@@ -2434,9 +2478,17 @@ export default function ReviewView(props: {
     });
   }
 
-  function jumpToRect(page: number, rect: Rect) {
+  function jumpToRect(
+    page: number,
+    rect: Rect,
+    measuredOn: ImageSize | null = null,
+  ) {
     setPage(page);
-    setFocus((current) => ({ rect, nonce: (current?.nonce ?? 0) + 1 }));
+    setFocus((current) => ({
+      rect,
+      measuredOn,
+      nonce: (current?.nonce ?? 0) + 1,
+    }));
   }
 
   function showAuditedPlace(place: Residual) {
@@ -3231,6 +3283,7 @@ export default function ReviewView(props: {
                           )
                           .map((rule) => ({
                             rect: rule.rect,
+                            measuredOn: rule.pageSize,
                             kind: "region" as const,
                           })),
                       ]
@@ -3350,6 +3403,7 @@ export default function ReviewView(props: {
                 drawMode={drawMode}
                 rulePreview={showRulePreview ? previewByText : null}
                 focusRect={focus?.rect ?? null}
+                focusMeasuredOn={focus?.measuredOn ?? null}
                 focusNonce={focus?.nonce ?? 0}
                 onRegion={(rect, drawnOn) => {
                   if (drawMode === "detect") {
@@ -3363,6 +3417,7 @@ export default function ReviewView(props: {
                       action: drawMode === "mask" ? "mask" : "erase",
                       scope: drawScope === "all" ? "all" : page,
                       drawnOn: page,
+                      pageSize: drawScope === "all" ? null : drawnOn,
                     },
                   ]);
                 }}
@@ -4032,6 +4087,7 @@ export default function ReviewView(props: {
                         jumpToRect(
                           rule.scope === "all" ? rule.drawnOn : rule.scope,
                           rule.rect,
+                          rule.pageSize,
                         )
                       }
                     >
@@ -4057,6 +4113,7 @@ export default function ReviewView(props: {
                     projectDir={project.projectDir}
                     pageIndex={rule.scope === "all" ? rule.drawnOn : rule.scope}
                     rect={rule.rect}
+                    measuredOn={rule.pageSize}
                     maxWidth={320}
                     maxHeight={72}
                   />

@@ -1086,6 +1086,11 @@ async fn vlm_in_region(
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+fn page_image_sizes(project: String) -> Vec<Option<(u32, u32)>> {
+    menreiki_project::page_image_sizes(Path::new(&project))
+}
+
 /// Absolute path of a page image; `rendered` selects the transformed image
 /// under `renders/` instead of the original under `pages/`.
 #[tauri::command]
@@ -1286,6 +1291,7 @@ pub fn run() {
             set_project_settings,
             initial_project,
             load_review_decisions,
+            page_image_sizes,
             save_review_decisions,
             list_entities,
             save_entities,

@@ -30,7 +30,7 @@ pub enum ApplyError {
     Edit(#[from] EditError),
     /// Reports that apply refused to write because the page image size differs from the size of the image used for text recognition.
     /// Positions of detected findings and of text therefore belong to the earlier image.
-    #[error("page {page}: the image is {} x {} pixels but its text was recognized at {} x {}; in the app, choose 'Re-analyze…' ('再解析…') then 'Everything (from scratch)' ('すべて（最初から）'), or in the CLI run menreiki analyze <project> without --only or --resume; hand-added findings and findings suggested by an LLM/VLM are deleted and both must be made again; check hand-drawn regions, policy-file regions, and per-place text alignment, and set them again only if they were placed at a resolution other than that of the new images; do not use 'OCR and detection only' ('OCRのみ＋検出') or --only ocr, and do not re-analyze a single page: apply may then paint the wrong place and still report success", .image.0, .image.1, .ocr.0, .ocr.1)]
+    #[error("page {page}: the image is {} x {} pixels but its text was recognized at {} x {}; in the app, choose 'Re-analyze…' ('再解析…') then 'Everything (from scratch)' ('すべて（最初から）'), or in the CLI run menreiki analyze <project> without --only or --resume; hand-added findings and findings suggested by an LLM/VLM are deleted and both must be made again; check hand-drawn regions, policy-file regions, and per-place text alignment, and set again only those that are out of place; do not use 'OCR and detection only' ('OCRのみ＋検出') or --only ocr, and do not re-analyze a single page: apply may then paint the wrong place and still report success", .image.0, .image.1, .ocr.0, .ocr.1)]
     StaleOcr {
         page: usize,
         image: (u32, u32),

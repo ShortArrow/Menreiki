@@ -73,6 +73,10 @@ pub struct RegionDecision {
     /// 0-based page the rectangle was drawn on, for thumbnails.
     #[serde(default)]
     pub drawn_on: u16,
+    /// Width and height in pixels of the image `rect` is measured on. None for
+    /// a region on all pages and when unknown.
+    #[serde(default)]
+    pub page_size: Option<(u32, u32)>,
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -1,6 +1,7 @@
 import { Minus, Plus } from "./icons";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { pageImageUrl } from "./api";
+import { fitRect } from "./geometry";
 import { useI18n } from "./i18n";
 import { EMPTY_REPLACEMENT, type Finding, type ImageSize, type Rect } from "./types";
 
@@ -33,7 +34,13 @@ export default function PageViewer(props: {
   rendered: boolean;
   version: number;
   findings: Finding[];
-  regions: { rect: Rect; action: "erase" | "mask"; index: number }[];
+  /// `pageSize` is the size of the image `rect` is measured on.
+  regions: {
+    rect: Rect;
+    pageSize: ImageSize | null;
+    action: "erase" | "mask";
+    index: number;
+  }[];
   highlightKey: string | null;
   findingKey: (finding: Finding) => string;
   drawMode: DrawMode;
@@ -44,6 +51,8 @@ export default function PageViewer(props: {
     { action: PreviewAction; value: string; align?: TextAlign }
   > | null;
   focusRect: Rect | null;
+  /// Size of the image `focusRect` is measured on, when it can differ.
+  focusMeasuredOn: ImageSize | null;
   focusNonce: number;
   onRegion: (rect: Rect, drawnOn: ImageSize) => void;
   /// Clicking a region rule's rect (outside drawing modes) — non-destructive:
@@ -196,6 +205,14 @@ export default function PageViewer(props: {
     };
   }, [props.projectDir, props.pageIndex, props.rendered, props.version]);
 
+  const shown: ImageSize | null = size && [size.w, size.h];
+  const focusRect =
+    props.focusRect && fitRect(props.focusRect, props.focusMeasuredOn, shown);
+  const placedRegions = props.regions.map((region) => ({
+    ...region,
+    rect: fitRect(region.rect, region.pageSize, shown),
+  }));
+
   // Scroll to the jump target once per jump. `size` is a dependency only so
   // a cross-page jump waits for the new image; the handled-nonce guard stops
   // later size changes (plain page switches) from replaying a stale jump.
@@ -203,12 +220,12 @@ export default function PageViewer(props: {
   useEffect(() => {
     const wrap = wrapRef.current;
     const image = imageRef.current;
-    if (!wrap || !image || !size || !props.focusRect) return;
+    if (!wrap || !image || !size || !focusRect) return;
     if (handledFocusNonce.current === props.focusNonce) return;
     handledFocusNonce.current = props.focusNonce;
     const scale = image.clientWidth / size.w;
-    const centerX = (props.focusRect.x + props.focusRect.width / 2) * scale;
-    const centerY = (props.focusRect.y + props.focusRect.height / 2) * scale;
+    const centerX = (focusRect.x + focusRect.width / 2) * scale;
+    const centerY = (focusRect.y + focusRect.height / 2) * scale;
     wrap.scrollTo({
       left: Math.max(0, centerX - wrap.clientWidth / 2),
       top: Math.max(0, centerY - wrap.clientHeight / 2),
@@ -301,7 +318,7 @@ export default function PageViewer(props: {
             >
               {/* Region rects first, findings after: a finding inside a region
                   (e.g. an all-pages footer rule) stays on top and clickable. */}
-              {props.regions.map((region) => (
+              {placedRegions.map((region) => (
                 <rect
                   key={`region-${region.index}`}
                   className={`region-rect ${region.action}`}
@@ -409,16 +426,16 @@ export default function PageViewer(props: {
                   height={dragRect.height}
                 />
               )}
-              {flashOn && props.focusRect && (
+              {flashOn && focusRect && (
                 // Keyed by nonce so every jump restarts the blink, making the
                 // jumped-to spot unmistakable among many rects.
                 <rect
                   key={`focus-${props.focusNonce}`}
                   className="focus-flash"
-                  x={props.focusRect.x - 4}
-                  y={props.focusRect.y - 4}
-                  width={props.focusRect.width + 8}
-                  height={props.focusRect.height + 8}
+                  x={focusRect.x - 4}
+                  y={focusRect.y - 4}
+                  width={focusRect.width + 8}
+                  height={focusRect.height + 8}
                 />
               )}
             </svg>

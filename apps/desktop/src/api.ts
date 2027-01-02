@@ -250,6 +250,10 @@ export async function pageImageUrl(
   return convertFileSrc(path);
 }
 
+export function pageImageSizes(project: string) {
+  return invoke<(ImageSize | null)[]>("page_image_sizes", { project });
+}
+
 export function applyPolicy(project: string, policy: Policy) {
   return invoke<ApplySummary>("apply_policy", { project, policy });
 }
