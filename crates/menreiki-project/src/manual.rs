@@ -1,11 +1,10 @@
 use std::fs;
-use std::io::BufReader;
 use std::path::Path;
 
 use menreiki_core::{Finding, Rect};
-use menreiki_render::page_image_size;
 
-use crate::layout::{page_findings_path, page_image_path};
+use crate::layout::page_findings_path;
+use crate::page_size::saved_image_size;
 
 /// Note attached to reviewer-asserted candidates.
 const MANUAL_NOTE: &str = "手動指定（ここを検出）";
@@ -96,9 +95,4 @@ pub(crate) fn measured_on_saved_image(
             None => finding,
         })
         .collect()
-}
-
-fn saved_image_size(project_dir: &Path, page: u16) -> Option<(u32, u32)> {
-    let png = fs::File::open(page_image_path(project_dir, page)).ok()?;
-    page_image_size(BufReader::new(png)).ok()
 }

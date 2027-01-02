@@ -39,8 +39,9 @@ fn sample_decisions() -> ReviewDecisions {
                 height: 200.0,
             },
             action: "erase".to_string(),
-            page: None,
+            page: Some(0),
             drawn_on: 0,
+            page_size: Some((2550, 3300)),
         }],
         align_overrides: vec![menreiki_project::AlignOverride {
             owner: "txt-株式会社アルファ技研".to_string(),
@@ -79,4 +80,39 @@ fn decisions_survive_clear_analysis() {
     clear_analysis(&project_dir).unwrap();
 
     assert_eq!(load_decisions(&project_dir).unwrap(), decisions);
+}
+
+/// Decisions saved before the size was recorded still load.
+#[test]
+fn decisions_without_an_image_size_load_without_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = fresh_project(&tmp);
+    save_decisions(&project_dir, &sample_decisions()).unwrap();
+    let path = project_dir.join("decisions").join("decisions.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let region = saved["regions"][0].as_object_mut().unwrap();
+    assert!(region.remove("page_size").is_some());
+    std::fs::write(&path, saved.to_string()).unwrap();
+
+    let loaded = load_decisions(&project_dir).unwrap();
+
+    assert_eq!(loaded.regions[0].page_size, None);
+}
+
+#[test]
+fn page_image_sizes_are_listed_in_page_order_with_none_for_an_unreadable_image() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = fresh_project(&tmp);
+    for (page, width, height) in [(0, 20, 30), (1, 1, 1), (2, 40, 50)] {
+        let path = menreiki_project::page_image_path(&project_dir, page);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        image::RgbImage::new(width, height).save(path).unwrap();
+    }
+
+    std::fs::write(menreiki_project::page_image_path(&project_dir, 1), b"no image").unwrap();
+
+    let sizes = menreiki_project::page_image_sizes(&project_dir);
+
+    assert_eq!(sizes, [Some((20, 30)), None, Some((40, 50))]);
 }

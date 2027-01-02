@@ -236,7 +236,8 @@ fn the_size_error_names_the_full_analysis_and_warns_against_a_narrower_one() {
         "page 2: the image is 50 x 50 pixels but its text was recognized at 100 x 100; \
          in the app, choose 'Re-analyze…' ('再解析…') then 'Everything (from scratch)' ('すべて（最初から）'), or in the CLI run menreiki analyze <project> without --only or --resume; \
          hand-added findings and findings suggested by an LLM/VLM are deleted and both must be made again; \
-         check hand-drawn regions, policy-file regions, and per-place text alignment, and set them again only if they were placed at a resolution other than that of the new images; \
+         check hand-drawn regions, policy-file regions, and per-place text alignment, and set again \
+         only those that are out of place; \
          do not use 'OCR and detection only' ('OCRのみ＋検出') or --only ocr, and do not re-analyze a single page: apply may then paint the wrong place and still report success"
     );
 }

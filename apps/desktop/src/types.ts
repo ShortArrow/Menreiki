@@ -113,6 +113,7 @@ export interface ReviewDecisions {
     action: string;
     page: number | null;
     drawn_on: number;
+    page_size?: ImageSize | null;
   }[];
   align_overrides?: AlignOverride[];
 }
