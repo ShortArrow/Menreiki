@@ -94,6 +94,7 @@ ssh -N -L 11434:localhost:11434 user@gpu-server
 
 ```powershell
 cargo test --workspace -j 2      # ユニット・統合テスト（OCR/pdfium実機を含む）
+cd apps/desktop; npm test        # 画面コードの関数の単体テスト（ブラウザもアプリも開かない）
 cd apps/desktop; npm run e2e     # 実アプリを操作するPlaywright E2E
 ```
 

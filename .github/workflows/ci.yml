@@ -42,6 +42,9 @@ jobs:
       - name: Type-check and build
         run: npm run build
 
+      - name: Unit tests
+        run: npm test
+
   check:
     name: cargo check (Windows)
     runs-on: windows-latest

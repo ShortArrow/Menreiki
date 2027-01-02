@@ -64,6 +64,7 @@ import {
 import Modal from "./Modal";
 import PageViewer, { DrawMode } from "./PageViewer";
 import { fitRect } from "./geometry";
+import { regionPolicyRule, type RegionRule } from "./regionRule";
 import RegionThumb from "./RegionThumb";
 import SettingsView from "./SettingsView";
 import type {
@@ -110,18 +111,6 @@ interface TextRule {
   action: Exclude<DecisionAction, "keep">;
   value: string;
   align?: TextAlign;
-}
-
-interface RegionRule {
-  rect: Rect;
-  action: "erase" | "mask";
-  /** "all" or the 0-based page index the rule is limited to. */
-  scope: "all" | number;
-  /** 0-based page the rectangle was drawn on, for thumbnails. */
-  drawnOn: number;
-  /// Size of the image `rect` is measured on. Null for a region on all pages
-  /// and when unknown. The region then keeps its pixel position.
-  pageSize: ImageSize | null;
 }
 
 const findingKey = (finding: Finding) =>
@@ -2069,17 +2058,7 @@ export default function ReviewView(props: {
       pushTextRule(rule.text, rule.action, rule.value, rule.align);
     }
     for (const region of regionRules) {
-      rules.push({
-        match: {
-          region:
-            region.scope === "all"
-              ? region.rect
-              : fitRect(region.rect, region.pageSize, sizes[region.scope]),
-          pages: region.scope === "all" ? "all" : [region.scope + 1],
-        },
-        action:
-          region.action === "mask" ? { type: "mask" } : { type: "remove" },
-      });
+      rules.push(regionPolicyRule(region, sizes));
     }
     return { policy: { rules }, emptyReplaceCount };
   }
