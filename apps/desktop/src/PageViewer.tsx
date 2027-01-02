@@ -198,6 +198,7 @@ export default function PageViewer(props: {
   useEffect(() => {
     let cancelled = false;
     setUrl(null);
+    setSize(null);
     pageImageUrl(props.projectDir, props.pageIndex, props.rendered)
       .then((base) => {
         if (!cancelled) setUrl(`${base}?v=${props.version}`);

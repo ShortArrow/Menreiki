@@ -136,6 +136,35 @@ test("choosing another region while its page is still loading brings that one in
   await expectInView(page, 3, 1700);
 });
 
+test("going back to a region while another page is still loading brings it into view", async ({
+  page,
+}) => {
+  await openProject(page);
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  // The page is asked for again under a new address, so that the copy made
+  // for the thumbnail does not answer at once.
+  await page.route(/page-2\?held/, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const plain = internals.convertFileSrc;
+    internals.convertFileSrc = (path: string) =>
+      path === "page-2" ? `${plain(path)}?held` : plain(path);
+  });
+  await turnTo(page, 2);
+  const loading = page.getByAltText("page 3", { exact: true });
+  await expect(loading).toHaveAttribute("src", /held/);
+  await expect(loading).toHaveJSProperty("complete", false);
+
+  await choose(page, FAR_DOWN_PAGE_1);
+
+  await expectInView(page, 1, 3200);
+  release();
+});
+
 test("choosing the same region again after turning the page by hand brings it into view", async ({
   page,
 }) => {
